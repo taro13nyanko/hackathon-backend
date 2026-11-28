@@ -1,7 +1,3 @@
-// CD(Continuous Delivery / Deployment)章の課題用 HTTP サーバー。
-// 「Go(HTTP Server)」章で作成した main.go をベースに、Cloud Run 上で
-// 動かすために待ち受けポートを環境変数 PORT から読むようにしている
-// （PORT が無いローカル環境では 8000 を使う）。
 package main
 
 import (
@@ -21,7 +17,6 @@ func handler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// クエリパラメータ name の値で挨拶を変える（例: /hello?name=taro）
 	name := r.URL.Query().Get("name")
 	if name == "" {
 		name = "world"
