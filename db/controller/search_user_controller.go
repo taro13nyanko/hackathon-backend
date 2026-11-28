@@ -1,5 +1,3 @@
-// Package controller は HTTP に関する処理を置くパッケージ。
-// 外界（HTTP リクエスト）とユースケースの間のインタフェースを担当する。
 package controller
 
 import (
@@ -10,7 +8,6 @@ import (
 	"db/usecase"
 )
 
-// SearchUserController は GET /user（ユーザーを検索する）に対応する。
 type SearchUserController struct {
 	uc *usecase.SearchUserUsecase
 }

@@ -1,13 +1,3 @@
-// ソースコードの改善(Go)章の課題。
-// 「RDBMS(MySQL)へ接続(Go)」章で main.go 1ファイルに書いたプログラムを、
-// レイヤ化アーキテクチャを参考に役割で分割した。
-//
-//	controller: HTTP に関する処理
-//	usecase:    アプリケーション固有の処理（ユースケース）
-//	model:      アプリケーション固有のモデル（User と入力値チェック）
-//	dao:        DB に関する処理（UserDAO）
-//
-// main.go には各パッケージの組み立て（配線）とサーバー起動だけを残す。
 package main
 
 import (
@@ -27,7 +17,6 @@ import (
 )
 
 func main() {
-	// DB への接続情報は環境変数から取得する（ソースコードに直接書かない）
 	user := os.Getenv("MYSQL_USER")
 	pass := os.Getenv("MYSQL_PWD")
 	host := os.Getenv("MYSQL_HOST")
@@ -42,13 +31,11 @@ func main() {
 		log.Fatalf("fail: db.Ping, %v\n", err)
 	}
 
-	// 組み立て: dao → usecase → controller の順に依存を渡す
 	userDAO := dao.NewUserDAO(db)
 	searchUC := usecase.NewSearchUserUsecase(userDAO)
 	registerUC := usecase.NewRegisterUserUsecase(userDAO)
 
 	mux := http.NewServeMux()
-	// /user は GET が検索、POST が登録。メソッドで振り分ける。
 	mux.Handle("/user", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
 		case http.MethodGet:
@@ -60,7 +47,6 @@ func main() {
 		}
 	}))
 
-	// Ctrl+C でサーバーを止める時に DB もクローズする
 	go func() {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)

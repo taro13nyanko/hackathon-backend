@@ -7,7 +7,6 @@ import (
 	"db/model"
 )
 
-// テスト用の偽 DAO（DB には接続しない）
 type fakeInserter struct {
 	inserted *model.User
 	err      error
@@ -21,13 +20,12 @@ func (f *fakeInserter) Insert(u model.User) error {
 	return nil
 }
 
-// ユーザー登録前の入力値チェックが usecase 経由でも効くことのテスト
 func TestRegisterUserUsecase_Validation(t *testing.T) {
 	tests := []struct {
-		name    string
+		name     string
 		userName string
-		age     int
-		wantErr error
+		age      int
+		wantErr  error
 	}{
 		{name: "正常", userName: "taro", age: 20, wantErr: nil},
 		{name: "名前が空なら登録しない", userName: "", age: 20, wantErr: model.ErrNameEmpty},

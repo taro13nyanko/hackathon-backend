@@ -6,7 +6,6 @@ import (
 	"testing"
 )
 
-// ユーザー登録前の入力値チェック（名前）のテスト
 func TestUserValidate_Name(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -30,7 +29,6 @@ func TestUserValidate_Name(t *testing.T) {
 	}
 }
 
-// ユーザー登録前の入力値チェック（年齢）のテスト
 func TestUserValidate_Age(t *testing.T) {
 	tests := []struct {
 		name    string
