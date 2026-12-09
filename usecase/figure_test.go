@@ -233,3 +233,18 @@ func TestFigureQuotaSharedAcrossInstances(t *testing.T) {
 		t.Fatal("DB の失敗のときに AI を呼んだ")
 	}
 }
+
+// 管理者は DB の上限で数えない（デモの発表者が止まらないように）。
+func TestFigureQuotaAdminExempt(t *testing.T) {
+	q := &fakeQuota{calls: map[string][]time.Time{}}
+	uc := &FigureUsecase{Gen: &fakeImgGen{out: `{"parts":[{"shape":"sphere","size":[1],"pos":[0,1,0]}]}`}, Quota: q}
+	admin := model.Member{Id: "A1", Role: model.RoleAdmin}
+	for i := 0; i < FigureShortMax+3; i++ {
+		if _, err := uc.Make(context.Background(), admin, FigureInput{Photo: pngHead}); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if len(q.calls) != 0 {
+		t.Fatal("管理者を数えた")
+	}
+}

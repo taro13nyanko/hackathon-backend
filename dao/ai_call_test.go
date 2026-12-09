@@ -3,6 +3,7 @@ package dao
 import (
 	"database/sql"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,9 @@ func TestAICallDaoTake(t *testing.T) {
 	dsn := os.Getenv("TEST_MYSQL_DSN")
 	if dsn == "" {
 		t.Skip("TEST_MYSQL_DSN が無いので飛ばす")
+	}
+	if !strings.Contains(dsn, "/test?") {
+		t.Fatal("表を作り直すテストなので、DB 名は test に限る（本番に向けない）")
 	}
 	db, err := sql.Open("mysql", dsn)
 	if err != nil {

@@ -29,6 +29,8 @@ type AccountState struct {
 	Exists     bool
 	Disabled   bool
 	ValidSince int64 // これより前に発行（auth_time）されたトークンは失効済み（Unix 秒、0 なら無し）
+
+	unknown bool // 確認できなかった（Firebase に聞けなかった）。キャッシュの中だけで使う
 }
 
 // RevocationChecker はユーザーの状態を Firebase に聞いて、トークンが使えるかを確かめる。
@@ -53,8 +55,15 @@ type cachedState struct {
 func (c *RevocationChecker) Check(ctx context.Context, uid string, authTime int64) error {
 	st, err := c.state(ctx, uid)
 	if err != nil {
-		log.Printf("fail: 失効の確認ができない（通す）, %v", err)
+		// 要求が途中で切られた（ctx の取り消し）なら通さない。わざと切って確認をすり抜けさせないため
+		if ctx.Err() != nil {
+			return ErrInvalidToken
+		}
+		log.Printf("fail: 失効の確認ができない（30秒は通す）, %v", err)
 		return nil
+	}
+	if st.unknown {
+		return nil // 直前に確認できなかった（通す扱いを覚えている）
 	}
 	if !st.Exists || st.Disabled || (st.ValidSince > 0 && authTime < st.ValidSince) {
 		return ErrInvalidToken
@@ -84,6 +93,16 @@ func (c *RevocationChecker) state(ctx context.Context, uid string) (AccountState
 	}
 	st, err := lookup(ctx, uid)
 	if err != nil {
+		// 聞けなかったことも30秒覚えておく（権限が無いなどで失敗し続けるとき、毎回の要求を待たせない）。
+		// 要求が切られただけ（ctx の取り消し）なら覚えない
+		if ctx.Err() == nil {
+			c.mu.Lock()
+			if c.cache == nil || len(c.cache) > 10000 {
+				c.cache = map[string]cachedState{}
+			}
+			c.cache[uid] = cachedState{st: AccountState{unknown: true}, exp: now.Add(RevocationCacheTTL)}
+			c.mu.Unlock()
+		}
 		return AccountState{}, err
 	}
 	c.mu.Lock()
@@ -159,12 +178,15 @@ var (
 )
 
 // metadataToken は Cloud Run のサービスアカウントのアクセストークン（切れる1分前に取り直す）。
+// 取りに行く間はロックを持たない（メタデータサーバーが遅くても、ほかの要求を並ばせない）。
 func metadataToken(ctx context.Context) (string, error) {
 	tokenMu.Lock()
-	defer tokenMu.Unlock()
 	if tokenVal != "" && time.Now().Before(tokenExp.Add(-time.Minute)) {
-		return tokenVal, nil
+		v := tokenVal
+		tokenMu.Unlock()
+		return v, nil
 	}
+	tokenMu.Unlock()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		"http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token", nil)
 	if err != nil {
@@ -186,6 +208,8 @@ func metadataToken(ctx context.Context) (string, error) {
 	if err := json.NewDecoder(res.Body).Decode(&t); err != nil {
 		return "", err
 	}
+	tokenMu.Lock()
 	tokenVal, tokenExp = t.AccessToken, time.Now().Add(time.Duration(t.ExpiresIn)*time.Second)
-	return tokenVal, nil
+	tokenMu.Unlock()
+	return t.AccessToken, nil
 }

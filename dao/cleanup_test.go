@@ -40,6 +40,9 @@ func TestCleanupSectest(t *testing.T) {
 	if dsn == "" {
 		t.Skip("TEST_MYSQL_DSN が無いので飛ばす")
 	}
+	if !strings.Contains(dsn, "/test?") {
+		t.Fatal("表を作り直すテストなので、DB 名は test に限る（本番に向けない）")
+	}
 	db, err := sql.Open("mysql", dsn+"&multiStatements=false")
 	if err != nil {
 		t.Fatal(err)

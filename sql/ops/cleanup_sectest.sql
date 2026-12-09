@@ -60,6 +60,8 @@ WHERE p.buyer_id IN (SELECT id FROM _cleanup_users) AND i.id NOT IN (SELECT id F
 
 -- ========== 3. 消す ==========
 -- 外部キーの順（読んだ印 → メッセージ → やりとり → いいね・箱庭・購入 → 商品 → 画像 → 呼び出し記録 → 人）
+-- 途中で止まったら何も消えていない状態に戻るよう、1つのトランザクションで流す（エラーが出たら ROLLBACK; を流す）
+START TRANSACTION;
 DELETE FROM conversation_reads WHERE conversation_id IN (SELECT id FROM _cleanup_convs);
 DELETE FROM conversation_reads WHERE user_id IN (SELECT id FROM _cleanup_users);
 DELETE FROM messages WHERE conversation_id IN (SELECT id FROM _cleanup_convs);
@@ -82,6 +84,7 @@ DELETE FROM item WHERE id IN (SELECT id FROM _cleanup_items);
 DELETE FROM images WHERE id IN (SELECT id FROM _cleanup_images);
 DELETE FROM ai_calls WHERE user_id IN (SELECT id FROM _cleanup_users);
 DELETE FROM users WHERE id IN (SELECT id FROM _cleanup_users);
+COMMIT;
 
 DROP TABLE _cleanup_users;
 DROP TABLE _cleanup_items;

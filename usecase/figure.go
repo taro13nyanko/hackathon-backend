@@ -236,7 +236,7 @@ func (uc *FigureUsecase) Make(ctx context.Context, me model.Member, in FigureInp
 			prompt += "\n商品名は「" + name + "」です。"
 		}
 	}
-	ok, err := uc.take(me.Id)
+	ok, err := uc.take(me)
 	if err != nil {
 		return Figure{}, fmt.Errorf("figure quota: %w", err)
 	}
@@ -287,8 +287,8 @@ func ParseFigure(raw string) (Figure, error) {
 	if err := json.Unmarshal([]byte(raw), &f); err != nil {
 		return Figure{}, ErrAIOutput
 	}
-	f.Name = cutRunes(strings.TrimSpace(f.Name), FigureNameMax)
-	f.Caption = cutRunes(strings.TrimSpace(f.Caption), 40)
+	f.Name = cutRunes(stripOrEmpty(f.Name), FigureNameMax)
+	f.Caption = cutRunes(stripOrEmpty(f.Caption), 40)
 
 	// 部品を1つずつ確かめる。だめな部品は捨て、顔の番号を付け直す
 	newIndex := map[int]int{}
@@ -413,9 +413,14 @@ func cutRunes(s string, n int) string {
 
 // take は模型づくりを1回使ってよいかを返し、よければ1回と数える。
 // 本番は DB（Quota）で数えるので、インスタンスが変わっても・増えても効く。数えられない（DB の失敗）ときは AI を呼ばない。
-func (uc *FigureUsecase) take(id string) (bool, error) {
+// 管理者（role=admin）は数えない（デモや動作確認で、発表者が上限に届かないように）。
+func (uc *FigureUsecase) take(me model.Member) (bool, error) {
+	id := me.Id
 	if uc.Quota == nil {
 		return uc.allow(id), nil
+	}
+	if me.IsAdmin() {
+		return true, nil
 	}
 	now := time.Now()
 	if uc.Now != nil {

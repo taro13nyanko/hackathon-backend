@@ -102,3 +102,38 @@ func TestParseLookup(t *testing.T) {
 		t.Fatal("読めない応答はエラー")
 	}
 }
+
+// 聞けなかったことは30秒覚えて聞き直さない。要求が切られた（ctx の取り消し）ときは通さない。
+func TestRevocationFailureHandling(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	calls := 0
+	rc := &RevocationChecker{
+		Now: func() time.Time { return now },
+		Lookup: func(ctx context.Context, uid string) (AccountState, error) {
+			calls++
+			if ctx.Err() != nil {
+				return AccountState{}, ctx.Err()
+			}
+			return AccountState{}, errors.New("status 403")
+		},
+	}
+	for i := 0; i < 3; i++ {
+		if err := rc.Check(context.Background(), "u", 0); err != nil {
+			t.Fatalf("聞けないときは通す: %v", err)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("失敗を覚えていない: %d 回聞いた", calls)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := rc.Check(ctx, "other", 0); !errors.Is(err, ErrInvalidToken) {
+		t.Fatalf("切られた要求は通さない: %v", err)
+	}
+	// 切られた要求の失敗は覚えない（次のふつうの要求ではちゃんと聞く）
+	before := calls
+	rc.Check(context.Background(), "other", 0)
+	if calls != before+1 {
+		t.Fatal("切られた要求の失敗を覚えてしまった")
+	}
+}

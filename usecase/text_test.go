@@ -18,10 +18,19 @@ func TestStripTags(t *testing.T) {
 		{`<img src=x onerror="alert(1)">シェルフ`, "シェルフ", true},
 		{"<scr<script>ipt>alert(1)</script>", "alert(1)", true},
 		{"<!-- メモ -->本", "本", true},
-		{"a<b と 3 < 5 と <3", "a<b と 3 < 5 と <3", false}, // a<b は英字が続くので拒否
+		{"a<b と 3 < 5 と <3", "", false}, // "<b " は閉じていない b タグと区別できないので受け付けない
+		{"a<bと1<2", "a<bと1<2", true},
+		{"【美品】<iPhone 12>", "【美品】<iPhone 12>", true},
+		{"Tシャツ<S> と <M> と <XL>", "Tシャツ<S> と <M> と <XL>", true},
+		{"<SCRIPT>x</SCRIPT>", "x", true},
+		{"<svg/onload=alert(1)>", "", true},
+		{"<iframe src=//evil>", "", true},
+		{"本 <img", "", false},
+		{"本 </x", "", false},
+		{"<?php", "", false},
 		{"3 < 5 と <3 と 1<2", "3 < 5 と <3 と 1<2", true},
 		{"<script", "", false},
-		{"本 </", "", false},
+		{"本 </", "本 </", true}, // 要素名が続かない "</" は文字のまま
 		{"<!DOCTYPE", "", false},
 		{"  ふつうの文  ", "ふつうの文", true},
 		{"矢印 -> と <- と >_<", "矢印 -> と <- と >_<", true},
@@ -69,5 +78,12 @@ func TestSendMessageStripsHTML(t *testing.T) {
 	}
 	if _, err := uc.Send(model.Member{Id: "M1"}, "C1", model.MessageCreateReq{Body: "<img src=x"}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("閉じていないタグは ErrInvalidInput: %v", err)
+	}
+}
+
+func TestParseFigureStripsHTML(t *testing.T) {
+	f, err := ParseFigure(`{"name":"<b>ねこ</b>","caption":"<img src=x","parts":[{"shape":"sphere","size":[1],"pos":[0,1,0]}]}`)
+	if err != nil || f.Name != "ねこ" || f.Caption != "" {
+		t.Fatalf("%q %q %v", f.Name, f.Caption, err)
 	}
 }
