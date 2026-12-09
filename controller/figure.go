@@ -18,7 +18,7 @@ import (
 //	仕上げ：        上に加えて "previous": 前回の設計図, "render": 前回の設計図を描いた画像（data URL）
 //	→ {"figure": {"name", "caption", "parts": [...], "face": {...}}}
 //
-// ログイン＋表示名の登録が必要。1人10分6回・1日40回まで（DB で数える。下書きと仕上げで1体2回。超えたら 429 too_many）。
+// ログイン＋表示名の登録が必要。1人10分10回・1日40回まで（管理者は数えない）（DB で数える。下書きと仕上げで1体2回。超えたら 429 too_many）。
 // 画像は jpeg / png / webp、4MB まで（400 invalid_input）。Gemini の失敗や読めない出力は 502 ai_failed。
 //
 // 保存：PUT /items/{id}/figure  {"figure": {...}} → 200 {"figure": 直した設計図}

@@ -1,10 +1,13 @@
 package dao
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"time"
+
+	"github.com/go-sql-driver/mysql"
 
 	"hackathon-backend/model"
 	"hackathon-backend/usecase"
@@ -42,9 +45,26 @@ func EnsureAICalls(db *sql.DB) error {
 // Take は userId の kind の呼び出しが windows のどれも超えないなら1回と記録して true を返す。
 //
 // 同じ人の要求が同時に来ても数え漏れが無いよう、1つのトランザクションの中で、その人の users の行をロック
-// （SELECT … FOR UPDATE）してから数えて記録する。ほかの人の要求は待たない。
+// （SELECT … FOR UPDATE）してから数えて記録する。
+// 分離レベルは READ COMMITTED にする。既定の REPEATABLE READ だと、DELETE が ai_calls の索引にギャップロックを取り、
+// 別々の人が同時に INSERT したときにデッドロックになることがある（READ COMMITTED はギャップロックを取らない）。
+// 念のため、デッドロック（1213）・ロック待ちの時間切れ（1205）は1回だけやり直す。
 func (d *AICallDao) Take(userId, kind string, now time.Time, windows []usecase.CallWindow) (bool, error) {
-	tx, err := d.DB.Begin()
+	ok, err := d.take(userId, kind, now, windows)
+	if isRetryable(err) {
+		ok, err = d.take(userId, kind, now, windows)
+	}
+	return ok, err
+}
+
+// isRetryable は MySQL のデッドロック（1213）かロック待ちの時間切れ（1205）か。
+func isRetryable(err error) bool {
+	var me *mysql.MySQLError
+	return errors.As(err, &me) && (me.Number == 1213 || me.Number == 1205)
+}
+
+func (d *AICallDao) take(userId, kind string, now time.Time, windows []usecase.CallWindow) (bool, error) {
+	tx, err := d.DB.BeginTx(context.Background(), &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return false, fmt.Errorf("begin: %w", err)
 	}

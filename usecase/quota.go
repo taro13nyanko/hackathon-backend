@@ -21,10 +21,10 @@ type CallQuota interface {
 	Take(userId, kind string, now time.Time, windows []CallWindow) (bool, error)
 }
 
-// 模型づくりの上限。1体＝下書き＋仕上げの2回なので、10分で3体・1日20体まで。
+// 模型づくりの上限。1体＝下書き＋仕上げの2回なので、10分で5体・1日20体まで（管理者は数えない）。
 const (
 	FigureKind        = "figure"
-	FigureShortMax    = 6
+	FigureShortMax    = 10
 	FigureShortWindow = 10 * time.Minute
 	FigureDayMax      = 40
 )

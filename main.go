@@ -30,7 +30,11 @@ func main() {
 		projectID = "uttc-c10-yusuke-ota-5da712"
 	}
 	members := &usecase.MemberUsecase{Store: &dao.MemberDao{DB: db}}
-	authz := &controller.Auth{Verifier: auth.NewVerifier(projectID), Members: members}
+	verifier := auth.NewVerifier(projectID)
+	if rc, ok := verifier.Revocation.(*auth.RevocationChecker); ok {
+		go rc.Probe(context.Background()) // 失効の確認が使えるかをログに書く（起動は待たせない）
+	}
+	authz := &controller.Auth{Verifier: verifier, Members: members}
 
 	images := &dao.ImageDao{DB: db}
 	itemDao := &dao.ItemDao{DB: db}

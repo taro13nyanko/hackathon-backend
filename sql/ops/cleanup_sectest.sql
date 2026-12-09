@@ -54,8 +54,11 @@ SELECT
   (SELECT COUNT(*) FROM messages  WHERE conversation_id IN (SELECT id FROM _cleanup_convs)) AS messages,
   (SELECT COUNT(*) FROM purchases WHERE item_id IN (SELECT id FROM _cleanup_items))   AS purchases_of_items,
   (SELECT COUNT(*) FROM purchases WHERE buyer_id IN (SELECT id FROM _cleanup_users))  AS purchases_by_users;
--- テスト用の人が「本物の商品」を買っていた場合、その商品は 3. で販売中に戻る（下の一覧）
-SELECT i.id, i.title FROM purchases p JOIN item i ON i.id = p.item_id
+-- テスト用の人が「本物の商品」を買っていた場合、その商品は 3. で販売中に戻る（下の一覧）。
+-- has_figure=1 の商品は模型が保存されている。テスト用の人が保存した模型なら、3. の後に Studio で
+--   UPDATE item SET figure_json = NULL, figure_caption = '' WHERE id = '…';
+-- を流して外す（出品者が保存した模型かもしれないので、自動では消さない）。
+SELECT i.id, i.title, (i.figure_json IS NOT NULL) AS has_figure FROM purchases p JOIN item i ON i.id = p.item_id
 WHERE p.buyer_id IN (SELECT id FROM _cleanup_users) AND i.id NOT IN (SELECT id FROM _cleanup_items);
 
 -- ========== 3. 消す ==========

@@ -24,6 +24,26 @@ import (
 // RevocationCacheTTL は確認の結果を覚えておく時間（同じ人の連続した要求で毎回は聞きに行かない）。
 const RevocationCacheTTL = 30 * time.Second
 
+// RevocationTimeout は1回の確認（トークンの取得＋accounts:lookup）にかける最長の時間。過ぎたら通す（30秒覚える）。
+const RevocationTimeout = 2 * time.Second
+
+// Probe は起動時に1回、確認が使えるか（サービスアカウントに Firebase Authentication を読む権限があるか）を試し、ログに書く。
+// 使えないときも起動は止めない（ログインは通す）が、失効の確認は効かないので、ログで分かるようにする。
+func (c *RevocationChecker) Probe(ctx context.Context) {
+	lookup := c.Lookup
+	if lookup == nil {
+		lookup = c.lookup
+	}
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	if _, err := lookup(ctx, "startup-probe"); err != nil {
+		log.Printf("WARNING: 失効の確認（accounts:lookup）が使えない。削除・無効化したユーザーのトークンが最大1時間通る。"+
+			"Cloud Run のサービスアカウントに「Firebase Authentication 閲覧者」(roles/firebaseauth.viewer) を付けること: %v", err)
+		return
+	}
+	log.Printf("success: 失効の確認（accounts:lookup）が使える")
+}
+
 // AccountState は Firebase 側のユーザーの状態。
 type AccountState struct {
 	Exists     bool
@@ -91,7 +111,9 @@ func (c *RevocationChecker) state(ctx context.Context, uid string) (AccountState
 	if lookup == nil {
 		lookup = c.lookup
 	}
-	st, err := lookup(ctx, uid)
+	lctx, cancel := context.WithTimeout(ctx, RevocationTimeout) // 確認で要求を長く待たせない
+	defer cancel()
+	st, err := lookup(lctx, uid)
 	if err != nil {
 		// 聞けなかったことも30秒覚えておく（権限が無いなどで失敗し続けるとき、毎回の要求を待たせない）。
 		// 要求が切られただけ（ctx の取り消し）なら覚えない

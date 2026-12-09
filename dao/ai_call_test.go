@@ -25,9 +25,12 @@ func TestAICallDaoTake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
+	db.SetMaxOpenConns(1) // SET FOREIGN_KEY_CHECKS を同じ接続で効かせる
 	for _, q := range []string{
+		"SET FOREIGN_KEY_CHECKS = 0", // ほかのテストが残した表（users を参照する）があっても作り直せるように
 		"DROP TABLE IF EXISTS ai_calls",
 		"DROP TABLE IF EXISTS users",
+		"SET FOREIGN_KEY_CHECKS = 1",
 		`CREATE TABLE users (id CHAR(26) NOT NULL PRIMARY KEY, firebase_uid VARCHAR(128) NOT NULL UNIQUE,
 		  display_name VARCHAR(50) NOT NULL, created_at DATETIME NOT NULL) DEFAULT CHARSET = utf8mb4`,
 		"INSERT INTO users VALUES ('U1000000000000000000000001','f1','a',NOW()),('U2000000000000000000000002','f2','b',NOW())",
