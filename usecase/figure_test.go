@@ -151,3 +151,100 @@ func TestFigureRefine(t *testing.T) {
 		}
 	}
 }
+
+// fakeQuota は CallQuota の代わり（DB の ai_calls 表のように、全インスタンス共通で数える）。
+type fakeQuota struct {
+	calls map[string][]time.Time
+	err   error
+}
+
+func (f *fakeQuota) Take(userId, kind string, now time.Time, windows []CallWindow) (bool, error) {
+	if f.err != nil {
+		return false, f.err
+	}
+	key := userId + "/" + kind
+	for _, w := range windows {
+		n := 0
+		for _, t := range f.calls[key] {
+			if t.After(now.Add(-w.Window)) {
+				n++
+			}
+		}
+		if n >= w.Max {
+			return false, nil
+		}
+	}
+	f.calls[key] = append(f.calls[key], now)
+	return true, nil
+}
+
+// 2台のサーバー（FigureUsecase 2つ）が同じ記録係（DB）を共有すると、どちらに来ても合わせて数える。
+func TestFigureQuotaSharedAcrossInstances(t *testing.T) {
+	now := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+	q := &fakeQuota{calls: map[string][]time.Time{}}
+	gen := &fakeImgGen{out: `{"parts":[{"shape":"sphere","size":[1],"pos":[0,1,0]}]}`}
+	a := &FigureUsecase{Gen: gen, Quota: q, Now: clock}
+	b := &FigureUsecase{Gen: gen, Quota: q, Now: clock}
+	me := model.Member{Id: "m1"}
+	for i := 0; i < FigureShortMax; i++ {
+		uc := a
+		if i%2 == 1 {
+			uc = b
+		}
+		if _, err := uc.Make(context.Background(), me, FigureInput{Photo: pngHead}); err != nil {
+			t.Fatal(i, err)
+		}
+		now = now.Add(30 * time.Second) // 1回30秒かかっても、10分の窓に収まる
+	}
+	if _, err := b.Make(context.Background(), me, FigureInput{Photo: pngHead}); !errors.Is(err, ErrTooMany) {
+		t.Fatalf("7回目は ErrTooMany: %v", err)
+	}
+	// 別の人は別に数える
+	if _, err := a.Make(context.Background(), model.Member{Id: "m2"}, FigureInput{Photo: pngHead}); err != nil {
+		t.Fatalf("別の人: %v", err)
+	}
+	// 10分たてば使えるが、1日の上限は残る
+	for day := 0; ; day++ {
+		now = now.Add(FigureShortWindow)
+		ok := 0
+		for i := 0; i < FigureShortMax; i++ {
+			if _, err := a.Make(context.Background(), me, FigureInput{Photo: pngHead}); err == nil {
+				ok++
+			}
+		}
+		if ok < FigureShortMax {
+			break
+		}
+		if day > 10 {
+			t.Fatal("1日の上限が効いていない")
+		}
+	}
+	if n := len(q.calls["m1/figure"]); n != FigureDayMax {
+		t.Fatalf("1日の上限は %d 回、記録は %d 回", FigureDayMax, n)
+	}
+	// DB で数えられないときは AI を呼ばない
+	q.err = errors.New("db down")
+	gen.prompt = ""
+	if _, err := a.Make(context.Background(), model.Member{Id: "m3"}, FigureInput{Photo: pngHead}); err == nil || errors.Is(err, ErrTooMany) {
+		t.Fatalf("DB の失敗はエラー: %v", err)
+	}
+	if gen.prompt != "" {
+		t.Fatal("DB の失敗のときに AI を呼んだ")
+	}
+}
+
+// 管理者は DB の上限で数えない（デモの発表者が止まらないように）。
+func TestFigureQuotaAdminExempt(t *testing.T) {
+	q := &fakeQuota{calls: map[string][]time.Time{}}
+	uc := &FigureUsecase{Gen: &fakeImgGen{out: `{"parts":[{"shape":"sphere","size":[1],"pos":[0,1,0]}]}`}, Quota: q}
+	admin := model.Member{Id: "A1", Role: model.RoleAdmin}
+	for i := 0; i < FigureShortMax+3; i++ {
+		if _, err := uc.Make(context.Background(), admin, FigureInput{Photo: pngHead}); err != nil {
+			t.Fatal(i, err)
+		}
+	}
+	if len(q.calls) != 0 {
+		t.Fatal("管理者を数えた")
+	}
+}

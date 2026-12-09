@@ -138,8 +138,11 @@ func (uc *ItemUsecase) Create(ctx context.Context, seller model.Member, req mode
 	if seller.Id == "" {
 		return model.ItemCreateRes{}, ErrInvalidInput
 	}
-	title := strings.TrimSpace(req.Title)
-	desc := strings.TrimSpace(req.Description)
+	title, ok1 := StripTags(req.Title) // HTML のタグは取り除く（text.go）
+	desc, ok2 := StripTags(req.Description)
+	if !ok1 || !ok2 {
+		return model.ItemCreateRes{}, ErrInvalidInput
+	}
 	if title == "" || utf8.RuneCountInString(title) > ItemTitleMax {
 		return model.ItemCreateRes{}, ErrInvalidInput
 	}

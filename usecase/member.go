@@ -1,7 +1,6 @@
 package usecase
 
 import (
-	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -31,8 +30,8 @@ func (uc *MemberUsecase) Me(uid string) (model.Member, error) {
 
 // Register は初回ログイン時のプロフィール登録。
 func (uc *MemberUsecase) Register(uid string, req model.MemberCreateReq) (model.Member, error) {
-	name := strings.TrimSpace(req.DisplayName)
-	if uid == "" || name == "" || utf8.RuneCountInString(name) > DisplayNameMax {
+	name, ok := StripTags(req.DisplayName) // HTML のタグは取り除く（text.go）
+	if !ok || uid == "" || name == "" || utf8.RuneCountInString(name) > DisplayNameMax {
 		return model.Member{}, ErrInvalidInput
 	}
 	now := time.Now

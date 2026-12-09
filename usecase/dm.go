@@ -177,8 +177,8 @@ func (uc *DMUsecase) Messages(me model.Member, id, afterId string) ([]model.Mess
 
 // Send はメッセージを送る（1〜1000文字。前後の空白は除く）。
 func (uc *DMUsecase) Send(me model.Member, id string, req model.MessageCreateReq) (model.Message, error) {
-	body := strings.TrimSpace(req.Body)
-	if body == "" || utf8.RuneCountInString(body) > MessageBodyMax {
+	body, ok := StripTags(req.Body) // HTML のタグは取り除く（text.go）
+	if !ok || body == "" || utf8.RuneCountInString(body) > MessageBodyMax {
 		return model.Message{}, ErrInvalidInput
 	}
 	if err := uc.check(me, id); err != nil {

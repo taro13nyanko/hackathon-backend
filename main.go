@@ -30,7 +30,11 @@ func main() {
 		projectID = "uttc-c10-yusuke-ota-5da712"
 	}
 	members := &usecase.MemberUsecase{Store: &dao.MemberDao{DB: db}}
-	authz := &controller.Auth{Verifier: auth.NewVerifier(projectID), Members: members}
+	verifier := auth.NewVerifier(projectID)
+	if rc, ok := verifier.Revocation.(*auth.RevocationChecker); ok {
+		go rc.Probe(context.Background()) // 失効の確認が使えるかをログに書く（起動は待たせない）
+	}
+	authz := &controller.Auth{Verifier: verifier, Members: members}
 
 	images := &dao.ImageDao{DB: db}
 	itemDao := &dao.ItemDao{DB: db}
@@ -57,8 +61,13 @@ func main() {
 	}
 	// 写真 → デフォルメ3D模型の設計図（説明文と同じ Gemini を使う）
 	// 模型づくりは使える中で最上位のモデル（FIGURE_MODEL、Gemini 4 Argon・考える深さ medium。high は3分を超えて間に合わなかった）で作らせ、失敗したら説明文と同じ軽いモデルでやり直す
+	// 模型づくりの回数は DB（ai_calls 表）で数える。表が無ければ起動時に作る（作れなくても起動は続け、模型づくりだけ失敗する）
+	if err := dao.EnsureAICalls(db); err != nil {
+		log.Printf("fail: ai_calls 表の準備, %v", err)
+	}
 	figureCtrl := &controller.FigureController{
 		Usecase: &usecase.FigureUsecase{
+			Quota: &dao.AICallDao{DB: db},
 			Gen: &gemini.Client{
 				Project:       envOr("GOOGLE_CLOUD_PROJECT", projectID),
 				Location:      envOr("GOOGLE_CLOUD_LOCATION", "global"),

@@ -1,6 +1,7 @@
 package usecase
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"math"
@@ -15,10 +16,12 @@ import (
 //
 // 録音した音声を Gemini に渡し、話し言葉の検索を「短い検索語＋値段の範囲」に直させる。
 // 返した q・min_price・max_price は、画面がそのまま GET /items?q=&min_price=&max_price= に使う。
-// 音声は中身の判定が難しいので、mime の一覧と大きさで守る。AI の出力はサーバーで範囲に収める。
+// 音声は mime の一覧・大きさ・中身の先頭の印（LooksLikeAudio）で守る。AI の出力はサーバーで範囲に収める。
 
 const (
 	VoiceAudioMax      = 1 << 20 // 音声は 1MB まで（約1分）
+	// VoiceAudioMin は音声の最小の大きさ。0.5秒の録音でも数KBになるので、これより小さいものは音声ではないとみなす
+	VoiceAudioMin = 1000
 	VoicePerMinute     = 10      // 1人1分あたりの回数
 	VoiceQueryMax      = 40      // 検索語の最大文字数
 	VoiceTranscriptMax = 200     // 話した内容の最大文字数
@@ -90,10 +93,33 @@ func normalizeMime(m string) string {
 	return strings.ToLower(strings.TrimSpace(m))
 }
 
-// Search は音声を検索の条件に直す。音声が無い・大きすぎる・種類が一覧に無いなら ErrInvalidInput。
+// LooksLikeAudio は、中身の先頭（ファイルの形式ごとに決まった印）が申告の mime と合うかを見る。
+// 申告だけ audio/webm で中身がでたらめなものを、AI に渡す前に弾く（Gemini の呼び出しを無駄に使わせない）。
+//   - webm：EBML の印 1A 45 DF A3
+//   - ogg：OggS
+//   - mp4：4バイト目から ftyp（Safari の録音）
+//   - mpeg：ID3 タグか、MPEG のフレームの頭（FF Ex/Fx）
+//   - wav：RIFF ….WAVE
+func LooksLikeAudio(b []byte, mime string) bool {
+	switch mime {
+	case "audio/webm":
+		return bytes.HasPrefix(b, []byte{0x1A, 0x45, 0xDF, 0xA3})
+	case "audio/ogg":
+		return bytes.HasPrefix(b, []byte("OggS"))
+	case "audio/mp4":
+		return len(b) >= 8 && string(b[4:8]) == "ftyp"
+	case "audio/mpeg":
+		return bytes.HasPrefix(b, []byte("ID3")) || (len(b) >= 2 && b[0] == 0xFF && b[1]&0xE0 == 0xE0)
+	case "audio/wav":
+		return len(b) >= 12 && string(b[0:4]) == "RIFF" && string(b[8:12]) == "WAVE"
+	}
+	return false
+}
+
+// Search は音声を検索の条件に直す。音声が小さすぎる・大きすぎる・種類が一覧に無い・中身が申告の形式でないなら ErrInvalidInput（AI は呼ばない）。
 func (uc *VoiceUsecase) Search(ctx context.Context, me model.Member, in VoiceInput) (VoiceSearchRes, error) {
 	mime := normalizeMime(in.Mime)
-	if me.Id == "" || len(in.Audio) == 0 || len(in.Audio) > VoiceAudioMax || !VoiceMimes[mime] {
+	if me.Id == "" || len(in.Audio) < VoiceAudioMin || len(in.Audio) > VoiceAudioMax || !VoiceMimes[mime] || !LooksLikeAudio(in.Audio, mime) {
 		return VoiceSearchRes{}, ErrInvalidInput
 	}
 	if !uc.Limit.Allow(me.Id) {
