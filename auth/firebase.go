@@ -35,6 +35,10 @@ type Verifier struct {
 	// 以下はテストで差し替えるため。nil なら本物を使う。
 	FetchCerts func(ctx context.Context) (map[string]*rsa.PublicKey, time.Duration, error)
 	Now        func() time.Time
+	// Revocation は署名を確かめた後に、ユーザーの削除・無効化・失効を確かめる（nil なら確かめない。テスト用）
+	Revocation interface {
+		Check(ctx context.Context, uid string, authTime int64) error
+	}
 
 	mu        sync.Mutex
 	keys      map[string]*rsa.PublicKey
@@ -44,8 +48,9 @@ type Verifier struct {
 }
 
 // NewVerifier は projectID（Firebase のプロジェクト ID）用の Verifier を作る。
+// 削除・無効化されたユーザーのトークンも弾く（RevocationChecker）。
 func NewVerifier(projectID string) *Verifier {
-	return &Verifier{ProjectID: projectID}
+	return &Verifier{ProjectID: projectID, Revocation: &RevocationChecker{ProjectID: projectID}}
 }
 
 type header struct {
@@ -102,6 +107,16 @@ func (v *Verifier) Verify(ctx context.Context, token string) (string, error) {
 	sum := sha256.Sum256([]byte(parts[0] + "." + parts[1]))
 	if err := rsa.VerifyPKCS1v15(key, crypto.SHA256, sum[:], sig); err != nil {
 		return "", ErrInvalidToken
+	}
+	// 削除・無効化・失効の確認（署名が正しいトークンだけ。偽トークンで Firebase に問い合わせさせない）
+	if v.Revocation != nil {
+		authTime := c.AuthTime
+		if authTime == 0 {
+			authTime = c.Iat
+		}
+		if err := v.Revocation.Check(ctx, c.Sub, authTime); err != nil {
+			return "", err
+		}
 	}
 	return c.Sub, nil
 }

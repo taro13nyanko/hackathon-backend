@@ -48,7 +48,7 @@ func TestParseVoiceSearch(t *testing.T) {
 
 func TestVoiceSearch(t *testing.T) {
 	me := model.Member{Id: "M1"}
-	audio := []byte("OggS....")
+	audio := fakeAudio("audio/webm", 2000)
 	boom := errors.New("gemini down")
 	ok := `{"transcript":"千円くらいの電卓","q":"電卓","min_price":700,"max_price":1300}`
 	cases := []struct {
@@ -61,15 +61,19 @@ func TestVoiceSearch(t *testing.T) {
 	}{
 		{"webm", VoiceInput{audio, "audio/webm"}, ok, nil, nil, "audio/webm"},
 		{"codecs の付け足し・大文字は除いて確かめる", VoiceInput{audio, " Audio/WebM;codecs=opus"}, ok, nil, nil, "audio/webm"},
-		{"ogg", VoiceInput{audio, "audio/ogg"}, ok, nil, nil, "audio/ogg"},
-		{"mp4", VoiceInput{audio, "audio/mp4"}, ok, nil, nil, "audio/mp4"},
-		{"mpeg", VoiceInput{audio, "audio/mpeg"}, ok, nil, nil, "audio/mpeg"},
-		{"wav", VoiceInput{audio, "audio/wav"}, ok, nil, nil, "audio/wav"},
+		{"ogg", VoiceInput{fakeAudio("audio/ogg", 2000), "audio/ogg"}, ok, nil, nil, "audio/ogg"},
+		{"mp4", VoiceInput{fakeAudio("audio/mp4", 2000), "audio/mp4"}, ok, nil, nil, "audio/mp4"},
+		{"mpeg", VoiceInput{fakeAudio("audio/mpeg", 2000), "audio/mpeg"}, ok, nil, nil, "audio/mpeg"},
+		{"wav", VoiceInput{fakeAudio("audio/wav", 2000), "audio/wav"}, ok, nil, nil, "audio/wav"},
 		{"一覧に無い mime は 400", VoiceInput{audio, "video/mp4"}, ok, nil, ErrInvalidInput, ""},
 		{"mime なしは 400", VoiceInput{audio, ""}, ok, nil, ErrInvalidInput, ""},
 		{"音声なしは 400", VoiceInput{nil, "audio/webm"}, ok, nil, ErrInvalidInput, ""},
-		{"1MB ちょうどは通る", VoiceInput{make([]byte, VoiceAudioMax), "audio/webm"}, ok, nil, nil, "audio/webm"},
-		{"1MB を超えたら 400", VoiceInput{make([]byte, VoiceAudioMax+1), "audio/webm"}, ok, nil, ErrInvalidInput, ""},
+		{"1MB ちょうどは通る", VoiceInput{fakeAudio("audio/webm", VoiceAudioMax), "audio/webm"}, ok, nil, nil, "audio/webm"},
+		{"1MB を超えたら 400", VoiceInput{fakeAudio("audio/webm", VoiceAudioMax+1), "audio/webm"}, ok, nil, ErrInvalidInput, ""},
+		{"でたらめな5バイトは 400（AI を呼ばない）", VoiceInput{[]byte("hello"), "audio/webm"}, ok, nil, ErrInvalidInput, ""},
+		{"小さすぎる本物の頭は 400", VoiceInput{fakeAudio("audio/webm", VoiceAudioMin-1), "audio/webm"}, ok, nil, ErrInvalidInput, ""},
+		{"中身が申告と違う（ogg を webm と申告）は 400", VoiceInput{fakeAudio("audio/ogg", 2000), "audio/webm"}, ok, nil, ErrInvalidInput, ""},
+		{"大きくても中身がでたらめなら 400", VoiceInput{make([]byte, 5000), "audio/webm"}, ok, nil, ErrInvalidInput, ""},
 		{"Gemini の失敗はそのまま返す", VoiceInput{audio, "audio/webm"}, "", boom, boom, "audio/webm"},
 		{"読めない出力は ErrAIOutput", VoiceInput{audio, "audio/webm"}, "えっと", nil, ErrAIOutput, "audio/webm"},
 	}
@@ -106,7 +110,7 @@ func TestVoiceSearchLimit(t *testing.T) {
 	limit.Now = func() time.Time { return now }
 	gen := &fakeJSONGen{out: `{"transcript":"本","q":"本","min_price":0,"max_price":0}`}
 	uc := &VoiceUsecase{Gen: gen, Limit: limit}
-	in := VoiceInput{[]byte("x"), "audio/webm"}
+	in := VoiceInput{fakeAudio("audio/webm", 2000), "audio/webm"}
 	for i := 0; i < VoicePerMinute; i++ {
 		if _, err := uc.Search(context.Background(), model.Member{Id: "M1"}, in); err != nil {
 			t.Fatalf("%d 回目: %v", i+1, err)
@@ -118,5 +122,42 @@ func TestVoiceSearchLimit(t *testing.T) {
 	now = now.Add(time.Minute)
 	if _, err := uc.Search(context.Background(), model.Member{Id: "M1"}, in); err != nil {
 		t.Fatalf("1分たてばまた使える: %v", err)
+	}
+}
+
+// fakeAudio は mime の形式の頭（先頭の印）を持つ、大きさ n の音声もどき。
+func fakeAudio(mime string, n int) []byte {
+	var head []byte
+	switch mime {
+	case "audio/webm":
+		head = []byte{0x1A, 0x45, 0xDF, 0xA3}
+	case "audio/ogg":
+		head = []byte("OggS")
+	case "audio/mp4":
+		head = []byte("\x00\x00\x00 ftypM4A ")
+	case "audio/mpeg":
+		head = []byte("ID3")
+	case "audio/wav":
+		head = []byte("RIFF\x00\x00\x00\x00WAVE")
+	}
+	b := make([]byte, n)
+	copy(b, head)
+	return b
+}
+
+func TestLooksLikeAudio(t *testing.T) {
+	for _, m := range []string{"audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/wav"} {
+		if !LooksLikeAudio(fakeAudio(m, 100), m) {
+			t.Errorf("%s の頭を音声と見ない", m)
+		}
+		if LooksLikeAudio([]byte("hello world, not audio"), m) {
+			t.Errorf("%s: でたらめを音声と見た", m)
+		}
+	}
+	if !LooksLikeAudio([]byte{0xFF, 0xFB, 0x90, 0x00}, "audio/mpeg") {
+		t.Error("ID3 の無い MP3（フレームの頭）")
+	}
+	if LooksLikeAudio(fakeAudio("audio/webm", 100), "video/webm") {
+		t.Error("一覧に無い mime")
 	}
 }

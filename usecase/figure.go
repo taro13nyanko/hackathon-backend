@@ -80,7 +80,9 @@ type Figure struct {
 type FigureUsecase struct {
 	Gen      ImageGenerator // 模型づくり用（賢いモデル）
 	Fallback ImageGenerator // Gen が失敗したときの予備（軽いモデル）。nil なら使わない
-	Now      func() time.Time
+	// Quota は呼び出し回数を DB で数える（本番。FigureWindows）。nil ならサーバーのメモリで1分 FigurePerMinute 回まで（テスト用）
+	Quota CallQuota
+	Now   func() time.Time
 
 	mu   sync.Mutex
 	used map[string][]time.Time
@@ -234,7 +236,11 @@ func (uc *FigureUsecase) Make(ctx context.Context, me model.Member, in FigureInp
 			prompt += "\n商品名は「" + name + "」です。"
 		}
 	}
-	if !uc.allow(me.Id) {
+	ok, err := uc.take(me.Id)
+	if err != nil {
+		return Figure{}, fmt.Errorf("figure quota: %w", err)
+	}
+	if !ok {
 		return Figure{}, ErrTooMany
 	}
 	raw, err := uc.Gen.GenerateFromImages(ctx, figureSystem, prompt, images)
@@ -403,6 +409,19 @@ func cutRunes(s string, n int) string {
 		return string(r[:n])
 	}
 	return s
+}
+
+// take は模型づくりを1回使ってよいかを返し、よければ1回と数える。
+// 本番は DB（Quota）で数えるので、インスタンスが変わっても・増えても効く。数えられない（DB の失敗）ときは AI を呼ばない。
+func (uc *FigureUsecase) take(id string) (bool, error) {
+	if uc.Quota == nil {
+		return uc.allow(id), nil
+	}
+	now := time.Now()
+	if uc.Now != nil {
+		now = uc.Now()
+	}
+	return uc.Quota.Take(id, FigureKind, now, FigureWindows)
 }
 
 func (uc *FigureUsecase) allow(id string) bool {

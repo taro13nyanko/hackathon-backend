@@ -192,7 +192,7 @@ func (f *deadlineGen) GenerateFromImages(ctx context.Context, _, _ string, _ []g
 func TestVoiceAndAskTimeout(t *testing.T) {
 	start := time.Now()
 	vg := &deadlineGen{out: `{"transcript":"本","q":"本","min_price":0,"max_price":0}`}
-	if _, err := (&VoiceUsecase{Gen: vg}).Search(context.Background(), model.Member{Id: "M1"}, VoiceInput{[]byte("x"), "audio/webm"}); err != nil {
+	if _, err := (&VoiceUsecase{Gen: vg}).Search(context.Background(), model.Member{Id: "M1"}, VoiceInput{fakeAudio("audio/webm", 2000), "audio/webm"}); err != nil {
 		t.Fatal(err)
 	}
 	if !vg.has || vg.deadline.Sub(start) > VoiceTimeout+time.Second {

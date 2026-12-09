@@ -7,6 +7,21 @@ on:
 jobs:
   go-test:
     runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: test
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -proot"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      TEST_MYSQL_DSN: root:root@tcp(127.0.0.1:3306)/test?parseTime=true&loc=Local
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5

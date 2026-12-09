@@ -77,7 +77,9 @@ func TestItemsPriceRangeHTTP(t *testing.T) {
 func TestVoiceSearchHTTP(t *testing.T) {
 	gen := &fakeImgGen{out: `{"transcript":"三千円以下の教科書","q":"教科書","min_price":0,"max_price":3000}`}
 	h, _ := newSearchHandler(gen, &fakeImgGen{}, nil, nil)
-	audio := base64.StdEncoding.EncodeToString([]byte("OggS0000"))
+	webm := make([]byte, 2000)
+	copy(webm, []byte{0x1A, 0x45, 0xDF, 0xA3}) // webm（EBML）の頭
+	audio := base64.StdEncoding.EncodeToString(webm)
 	body := `{"audio":"data:audio/webm;codecs=opus;base64,` + audio + `","mime":"audio/webm;codecs=opus"}`
 
 	if rec := doAuth(h, "POST", "/search/voice", body, ""); rec.Code != 401 {
@@ -97,6 +99,7 @@ func TestVoiceSearchHTTP(t *testing.T) {
 		{"一覧に無い mime", `{"audio":"` + audio + `","mime":"video/mp4"}`},
 		{"音声が空", `{"audio":"","mime":"audio/webm"}`},
 		{"本文の上限を超える", `{"audio":"` + strings.Repeat("A", VoiceBodyMax) + `","mime":"audio/webm"}`},
+		{"でたらめな5バイト（AI を呼ばない）", `{"audio":"` + base64.StdEncoding.EncodeToString([]byte("hello")) + `","mime":"audio/webm"}`},
 		{"音声が 1MB を超える", `{"audio":"` + base64.StdEncoding.EncodeToString(make([]byte, usecase.VoiceAudioMax+3)) + `","mime":"audio/webm"}`},
 	}
 	for _, c := range bad {
@@ -105,7 +108,9 @@ func TestVoiceSearchHTTP(t *testing.T) {
 		}
 	}
 	// 1MB ちょうどの音声は、共通の本文の上限（256KB）に止められずに通る
-	big := `{"audio":"` + base64.StdEncoding.EncodeToString(make([]byte, usecase.VoiceAudioMax)) + `","mime":"audio/wav"}`
+	wav := make([]byte, usecase.VoiceAudioMax)
+	copy(wav, "RIFF\x00\x00\x00\x00WAVE")
+	big := `{"audio":"` + base64.StdEncoding.EncodeToString(wav) + `","mime":"audio/wav"}`
 	if rec := doAuth(h, "POST", "/search/voice", big, "tok-u"); rec.Code != 200 {
 		t.Fatalf("1MB の音声は通る: %d %s", rec.Code, rec.Body)
 	}
