@@ -102,6 +102,8 @@ type FeedUsecase struct {
 	Quota  CallQuota        // エージェントの回数（nil なら数えない）
 	Limit  *Limiter         // 画面からの回数（nil なら無し）
 	Now    func() time.Time // テストで時刻を固定するため
+	// TextMod は投稿・営業の文の確認（textmod.go）。明らかに不適切な文は保存しない。nil なら確認しない
+	TextMod TextModerator
 
 	// LinkMatch の追加（linkmatch.go）。Link が nil なら閲覧数・いいねは 0、権限スイッチは既定値（テスト用）
 	Link      LinkStore
@@ -345,6 +347,13 @@ func (uc *FeedUsecase) CreatePost(me model.Member, req model.FeedPostReq, via st
 	if err := uc.take(me, via, AgentPostKind, AgentPostWindows); err != nil {
 		return model.FeedPost{}, err
 	}
+	kind := "欲しいもの"
+	if req.Kind == model.FeedOffer {
+		kind = "出品の紹介"
+	}
+	if err := uc.checkText(kind, body, place, strings.Join(tags, " ")); err != nil {
+		return model.FeedPost{}, err
+	}
 	p := model.NewFeedPost(req.Kind, body, model.Seller{Id: me.Id, DisplayName: me.DisplayName}, card, via, uc.now())
 	p.Place, p.Budget, p.Tags = place, req.Budget, tags
 	if err := uc.Store.InsertPost(p); err != nil {
@@ -416,6 +425,9 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 		windows = []CallWindow{AgentPitchWindows[0], {Max: pitchDayMax(settings), Window: 24 * time.Hour}}
 	}
 	if err := uc.take(me, via, AgentPitchKind, windows); err != nil {
+		return model.Pitch{}, err
+	}
+	if err := uc.checkText("営業", body, place); err != nil {
 		return model.Pitch{}, err
 	}
 	pt := model.NewPitch(postId, body, model.Seller{Id: me.Id, DisplayName: me.DisplayName}, card, via, uc.now())
