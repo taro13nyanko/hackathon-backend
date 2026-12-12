@@ -154,7 +154,12 @@ func (uc *FeedUsecase) PitchPicks(ctx context.Context, me model.Member) (model.P
 	}
 	var cands []model.Pitch
 	for _, id := range ids {
-		cands = append(cands, byPost[id]...)
+		for _, pt := range byPost[id] {
+			// 予算（＋既定の超過の幅）を超える営業は、おすすめに出さない
+			if withinBudget(pt.Item.Price, byId[id].Budget, defaultSettings()) {
+				cands = append(cands, pt)
+			}
+		}
 	}
 	if len(cands) == 0 {
 		return res, nil

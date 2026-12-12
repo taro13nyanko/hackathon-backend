@@ -49,11 +49,12 @@ func (c *ImageController) setAvatar(w http.ResponseWriter, r *http.Request, me m
 func (c *ImageController) avatar(w http.ResponseWriter, r *http.Request) {
 	img, err := c.Usecase.Avatar(r.PathValue("id"))
 	h := w.Header()
-	h.Set("Cache-Control", "public, max-age=60")
 	if err != nil {
+		h.Set("Cache-Control", "no-store") // 「まだ無い」を覚えさせない（登録の直後に画像を付けたとき）
 		writeErr(w, err)
 		return
 	}
+	h.Set("Cache-Control", "public, max-age=60")
 	h.Set("Content-Type", img.ContentType)
 	h.Set("X-Content-Type-Options", "nosniff")
 	w.Write(img.Data)

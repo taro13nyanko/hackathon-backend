@@ -52,8 +52,8 @@ func TestMusePitchOverBudgetRejected(t *testing.T) {
 	if len(store.pitches) != 0 {
 		t.Fatal("止めた営業は保存しない")
 	}
-	if _, err := uc.CreatePitch(feedMe, want.Id, model.PitchReq{ItemId: "lamp", Body: "どうですか"}, model.ViaHuman); err != nil {
-		t.Fatalf("人が画面から送る営業は止めない: %v", err)
+	if _, err := uc.CreatePitch(feedMe, want.Id, model.PitchReq{ItemId: "lamp", Body: "どうですか"}, model.ViaHuman); !errors.Is(err, model.ErrOverBudget) {
+		t.Fatalf("画面から人が送る営業も予算で止める: %v", err)
 	}
 	ok, _ := uc.CreatePost(feedU2, model.FeedPostReq{Kind: model.FeedWant, Body: "ライト2", Budget: 2000}, model.ViaHuman)
 	if _, err := uc.CreatePitch(feedMe, ok.Id, model.PitchReq{ItemId: "lamp", Body: "どうですか"}, model.ViaMuse); err != nil {
@@ -67,12 +67,13 @@ func TestPitchPicks(t *testing.T) {
 	uc.DMs = &fakeDMStore{}
 	want, _ := uc.CreatePost(feedU2, model.FeedPostReq{Kind: model.FeedWant, Body: "モニターがほしい", Budget: 9000}, model.ViaHuman)
 	a := model.NewPitch(want.Id, "短い", model.Seller{Id: "u3"}, model.ItemCard{Id: "monitor2", Title: "モニター2", Price: 8000}, model.ViaHuman, now)
-	b := model.NewPitch(want.Id, "27インチで傷なし、駒場で今週渡せます", model.Seller{Id: "me"}, model.ItemCard{Id: "lamp", Title: "デスクライト", Price: 12000}, model.ViaAI, now)
-	store.pitches = append(store.pitches, a, b)
+	b := model.NewPitch(want.Id, "27インチで傷なし、駒場で今週渡せます", model.Seller{Id: "me"}, model.ItemCard{Id: "lamp", Title: "デスクライト", Price: 9500}, model.ViaAI, now)
+	over := model.NewPitch(want.Id, "高いけどどうですか", model.Seller{Id: "u9"}, model.ItemCard{Id: "x", Title: "高いモニター", Price: 50000}, model.ViaHuman, now)
+	store.pitches = append(store.pitches, a, b, over)
 
 	// Gemini なし → 規則：予算内の a が先
 	res, err := uc.PitchPicks(context.Background(), feedU2)
-	if err != nil || res.ByAI || len(res.Picks) != 2 || res.Picks[0].Pitch.Id != a.Id || res.Picks[0].ConversationId == "" || res.Picks[0].Want == "" {
+	if err != nil || res.ByAI || len(res.Picks) != 2 /* 予算を大きく超える営業は出さない */ || res.Picks[0].Pitch.Id != a.Id || res.Picks[0].ConversationId == "" || res.Picks[0].Want == "" {
 		t.Fatalf("規則で並べる: %+v %v", res, err)
 	}
 

@@ -372,16 +372,13 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 	if !ok {
 		return model.Pitch{}, ErrInvalidInput
 	}
-	var settings model.AgentSettings
-	if via == model.ViaMuse {
-		s, err := uc.agentSettings(me.Id)
-		if err != nil {
-			return model.Pitch{}, err
-		}
-		if !s.AllowPitch {
-			return model.Pitch{}, model.ErrAgentNotAllowed
-		}
-		settings = s
+	// 予算の超過の幅（price_margin_pct）は出品者の設定（無ければ既定の 10%）。Muse の書き込みは本人の許可も要る
+	settings, err := uc.agentSettings(me.Id)
+	if err != nil {
+		return model.Pitch{}, err
+	}
+	if via == model.ViaMuse && !settings.AllowPitch {
+		return model.Pitch{}, model.ErrAgentNotAllowed
 	}
 	post, err := uc.Store.FindPost(postId)
 	if err != nil {
@@ -397,9 +394,8 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 	if err != nil {
 		return model.Pitch{}, err
 	}
-	// Muse の営業は、ルールに書いたとおり「予算＋出品者が決めた超過の幅」までの商品だけ（モデルに任せず Go で止める）。
-	// 画面から人が送る営業は止めない（値段の相談は人どうしで決める）
-	if via == model.ViaMuse && !withinBudget(card.Price, post.Budget, settings) {
+	// 営業できるのは「予算＋出品者が決めた超過の幅」までの商品だけ（Muse も画面からの人も。モデルに任せず Go で止める）
+	if !withinBudget(card.Price, post.Budget, settings) {
 		return model.Pitch{}, model.ErrOverBudget
 	}
 	// 同じ商品でもう営業していれば、回数を減らさずに 409（ループするエージェントが 429 に化けないように）。

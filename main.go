@@ -149,6 +149,12 @@ func main() {
 	if err := dao.EnsureAIAgent(db); err != nil {
 		log.Printf("fail: AI 営業担当の列の準備, %v", err)
 	}
+	// 営業はメッセージで届く（2026-12-12〜）。それより前の営業もメッセージに入れる（何回流しても同じ）
+	if n, err := dao.BackfillPitchDMs(db); err != nil {
+		log.Printf("fail: 営業をメッセージに入れる, %v", err)
+	} else if n > 0 {
+		log.Printf("営業 %d 件をメッセージに入れました", n)
+	}
 	feedDao := &dao.FeedDao{DB: db}
 	linkDao := &dao.LinkDao{DB: db}
 	feedCtrl := &controller.FeedController{

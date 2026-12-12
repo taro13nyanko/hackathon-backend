@@ -104,8 +104,15 @@ func (d *ItemDao) FindAll(q model.ItemQuery) ([]model.Item, error) {
 	if q.Keyword != "" {
 		// LIKE の特殊文字（% _ \）はエスケープして、文字どおりに探す
 		like := "%" + escapeLike(q.Keyword) + "%"
-		query += " AND (i.title LIKE ? OR i.description LIKE ? OR i.tags LIKE ?)"
-		args = append(args, like, like, like)
+		// タグは JSON の配列の文字列なので、記号（" [ ] ,）は外してから探す（「,」だけで全部に当たらないように）
+		tagKw := strings.NewReplacer(`"`, "", "[", "", "]", "", ",", "").Replace(q.Keyword)
+		if strings.TrimSpace(tagKw) != "" {
+			query += " AND (i.title LIKE ? OR i.description LIKE ? OR i.tags LIKE ?)"
+			args = append(args, like, like, "%"+escapeLike(tagKw)+"%")
+		} else {
+			query += " AND (i.title LIKE ? OR i.description LIKE ?)"
+			args = append(args, like, like)
+		}
 	}
 	// 値段の範囲（音声検索の「3000円以下」など）。0 は指定なし
 	if q.MinPrice > 0 {
