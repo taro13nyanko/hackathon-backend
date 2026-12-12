@@ -53,6 +53,7 @@ import (
 //	GET    /agent/feed                  GET /feed と同じ
 //	POST   /agent/posts                 投稿する（via=muse）。欲しいものなら、続けて AI 営業担当の ai-match をサーバーが流す（失敗はログだけ）
 //	POST   /agent/posts/{id}/pitches    営業する（via=muse）
+//	POST   /agent/items                 出品する {title, description, price, photo_image_id?} → 201（POST /items と同じ確認。allow_post が要る。10分5回・1日20回）
 //	GET    /agent/conversations         自分のやりとり（新しい順20件、各最新20件のメッセージ・mine つき）
 //	POST   /agent/conversations/{id}/drafts  返信の下書きを置く {body} → 201（参加者でなければ 404）
 //
@@ -85,6 +86,7 @@ func (c *FeedController) Register(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /agent/posts", c.requireAgent(c.agentPost))
 	mux.HandleFunc("POST /agent/posts/{id}/pitches", c.requireAgent(c.agentPitch))
+	mux.HandleFunc("POST /agent/items", c.requireAgent(c.agentItem))
 	c.registerLinkMatch(mux)
 }
 
@@ -146,6 +148,20 @@ func (c *FeedController) post(w http.ResponseWriter, r *http.Request, me *model.
 
 func (c *FeedController) createPost(w http.ResponseWriter, r *http.Request, me model.Member) {
 	c.writePost(w, r, me, model.ViaHuman)
+}
+
+func (c *FeedController) agentItem(w http.ResponseWriter, r *http.Request, me model.Member) {
+	var req model.ItemCreateReq
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_input")
+		return
+	}
+	res, err := c.Usecase.AgentCreateItem(r.Context(), me, req)
+	if err != nil {
+		writeErr(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, res)
 }
 
 func (c *FeedController) agentPost(w http.ResponseWriter, r *http.Request, me model.Member) {
