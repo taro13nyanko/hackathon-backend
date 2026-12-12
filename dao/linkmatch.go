@@ -34,6 +34,8 @@ var LinkMatchColumns = []string{
 	"ALTER TABLE feed_pitches ADD COLUMN place VARCHAR(50) NOT NULL DEFAULT ''",
 	// アバター（sql/014_avatar.sql）。images の ID。NULL なら頭文字の丸
 	"ALTER TABLE users ADD COLUMN avatar_image_id CHAR(26) NULL",
+	// 出品のタグ（sql/015_item_tags.sql）。AI がメルカリのカテゴリから選ぶ。JSON の配列、無ければ NULL
+	"ALTER TABLE item ADD COLUMN tags VARCHAR(1000) NULL",
 }
 
 // LinkMatchDDL は新しい表（sql/012_linkmatch.sql と同じ）。

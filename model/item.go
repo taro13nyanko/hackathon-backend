@@ -31,8 +31,10 @@ type Item struct {
 	FigureImageId string `json:"figure_image_id"`
 	FigureCaption string `json:"figure_caption"`
 	// 保存された模型の設計図（POST /figures が返す形の JSON）。無ければ null。PUT /items/{id}/figure で保存する
-	Figure    json.RawMessage `json:"figure"`
-	CreatedAt time.Time       `json:"created_at"`
+	Figure json.RawMessage `json:"figure"`
+	// AI が出品時につけたタグ（メルカリのカテゴリ名。無ければ []）
+	Tags      []string  `json:"tags"`
+	CreatedAt time.Time `json:"created_at"`
 	// 出品の確認の状態（ok / review / hidden）はだれにでも返す（画面の「確認中」の印）。
 	// 理由は出品者本人と管理者のときだけ入れ、ほかの人には空文字にする（usecase が消す）
 	ModerationStatus string `json:"moderation_status"`
@@ -67,6 +69,8 @@ type ItemCreateRes struct {
 	Id               string `json:"id"`
 	ModerationStatus string `json:"moderation_status"`
 	ModerationReason string `json:"moderation_reason"`
+	// AI がつけたタグ（無ければ []）
+	Tags []string `json:"tags"`
 }
 
 // ModerationUpdateReq は PUT /admin/items/{id}/moderation のリクエストボディ。

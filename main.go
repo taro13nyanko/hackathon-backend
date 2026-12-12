@@ -41,7 +41,7 @@ func main() {
 	// 回数制限（1人あたり。サーバー1台のメモリ内で数える）。画像は合計枚数も DB で数える（usecase/image.go）
 	// 出品の確認（禁止物・不適切な画像・写真と説明の食い違い）。説明文と同じ軽いモデルで、出力の形（JSON Schema）を決めて判定させる
 	moderator := &usecase.GeminiModerator{Gen: moderationClient(projectID)}
-	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Limit: usecase.NewLimiter(10, time.Minute)}
+	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Tagger: &usecase.GeminiTagger{Gen: tagClient(projectID)}, Limit: usecase.NewLimiter(10, time.Minute)}
 	imageCtrl := &controller.ImageController{Usecase: &usecase.ImageUsecase{Store: images, Avatars: images, Limit: usecase.NewLimiter(10, time.Minute)}, Auth: authz}
 	itemCtrl := &controller.ItemController{Usecase: items, Auth: authz}
 	meCtrl := &controller.MeController{Usecase: members, Auth: authz}
@@ -257,6 +257,16 @@ func moderationClient(projectID string) *gemini.Client {
 		JSONSchema:      usecase.ModerationSchema,
 		Seed:            &seed,
 		MediaResolution: "MEDIA_RESOLUTION_HIGH",
+	}
+}
+
+// tagClient は出品のタグ選び用の Gemini Client（出力の形だけ固定する）。
+func tagClient(projectID string) *gemini.Client {
+	return &gemini.Client{
+		Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+		Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+		Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+		JSONSchema: usecase.ItemTagSchema,
 	}
 }
 

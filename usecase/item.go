@@ -34,6 +34,7 @@ type ItemUsecase struct {
 	Images    ImageStore       // 写真が本人のものか確かめるため（確認では写真を Gemini に見せる）
 	Figures   ItemFigureStore  // 模型の保存（PUT /items/{id}/figure）。nil なら保存できない
 	Moderator Moderator        // 出品の確認（禁止物の検知）。nil なら確認しない（ok）
+	Tagger    ItemTagger       // 出品のタグを AI が選ぶ（itemtags.go）。nil ならタグなし
 	Limit     *Limiter         // 出品の回数制限（nil なら無し）
 	Now       func() time.Time // テストで時刻を固定するため。nil なら time.Now
 }
@@ -165,16 +166,21 @@ func (uc *ItemUsecase) Create(ctx context.Context, seller model.Member, req mode
 	if !uc.Limit.Allow(seller.Id) {
 		return model.ItemCreateRes{}, ErrTooMany
 	}
-	// 出品の確認（Gemini）。回数制限の後に呼ぶ（呼びすぎを防ぐ）
+	// 出品の確認（Gemini）。回数制限の後に呼ぶ（呼びすぎを防ぐ）。
+	// タグ選び（Gemini）は確認と並行して走らせ、待ち時間を増やさない（失敗してもタグなしで出品は通す）
+	tagsCh := make(chan []string, 1)
+	go func() { tagsCh <- uc.tagItem(ctx, title, desc) }()
 	status, reason, err := uc.moderate(ctx, title, desc, req.PhotoImageId)
+	tags := <-tagsCh
 	if err != nil {
 		return model.ItemCreateRes{}, err
 	}
 	// ID・作成日時・出品中の状態は model のコンストラクタが決める
 	it := model.NewItem(title, desc, req.Price, model.Seller{Id: seller.Id, DisplayName: seller.DisplayName}, req.PhotoImageId, uc.now())
 	it.ModerationStatus, it.ModerationReason = status, reason
+	it.Tags = tags
 	if err := uc.Store.Insert(it); err != nil {
 		return model.ItemCreateRes{}, err
 	}
-	return model.ItemCreateRes{Id: it.Id, ModerationStatus: it.ModerationStatus, ModerationReason: it.ModerationReason}, nil
+	return model.ItemCreateRes{Id: it.Id, ModerationStatus: it.ModerationStatus, ModerationReason: it.ModerationReason, Tags: it.Tags}, nil
 }

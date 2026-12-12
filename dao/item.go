@@ -17,14 +17,20 @@ type ItemDao struct {
 // itemCols は商品の列（別名 i）。itemCols を SELECT したら、itemScan で受ける。
 // 確認の理由（moderation_reason）はここに入れない：やりとり・購入履歴など、ほかの人に見せる所へ漏れないように、
 // 理由を出してよい一覧・詳細（itemSelect）だけで読む。
-const itemCols = "i.id, i.title, i.description, i.price, i.status, i.created_at, i.photo_image_id, i.figure_image_id, i.figure_caption, i.figure_json, i.moderation_status"
+const itemCols = "i.id, i.title, i.description, i.price, i.status, i.created_at, i.photo_image_id, i.figure_image_id, i.figure_caption, i.figure_json, i.moderation_status, i.tags"
 
 // itemScan は itemCols を受ける Scan 先と、受けた後に NULL を空文字にする関数を返す。
 func itemScan(it *model.Item) ([]any, func()) {
-	var photo, figure, figureJSON sql.NullString
-	dest := []any{&it.Id, &it.Title, &it.Description, &it.Price, &it.Status, &it.CreatedAt, &photo, &figure, &it.FigureCaption, &figureJSON, &it.ModerationStatus}
+	var photo, figure, figureJSON, tags sql.NullString
+	dest := []any{&it.Id, &it.Title, &it.Description, &it.Price, &it.Status, &it.CreatedAt, &photo, &figure, &it.FigureCaption, &figureJSON, &it.ModerationStatus, &tags}
 	return dest, func() {
 		it.PhotoImageId, it.FigureImageId = photo.String, figure.String
+		it.Tags = []string{}
+		if tags.Valid && tags.String != "" {
+			if err := json.Unmarshal([]byte(tags.String), &it.Tags); err != nil || it.Tags == nil {
+				it.Tags = []string{}
+			}
+		}
 		if figureJSON.Valid && figureJSON.String != "" {
 			it.Figure = json.RawMessage(figureJSON.String)
 		}
@@ -95,8 +101,8 @@ func (d *ItemDao) FindAll(q model.ItemQuery) ([]model.Item, error) {
 	if q.Keyword != "" {
 		// LIKE の特殊文字（% _ \）はエスケープして、文字どおりに探す
 		like := "%" + escapeLike(q.Keyword) + "%"
-		query += " AND (i.title LIKE ? OR i.description LIKE ?)"
-		args = append(args, like, like)
+		query += " AND (i.title LIKE ? OR i.description LIKE ? OR i.tags LIKE ?)"
+		args = append(args, like, like, like)
 	}
 	// 値段の範囲（音声検索の「3000円以下」など）。0 は指定なし
 	if q.MinPrice > 0 {
@@ -169,8 +175,8 @@ func (d *ItemDao) Insert(it model.Item) error {
 		return fmt.Errorf("db.Begin: %w", err)
 	}
 	_, err = tx.Exec(
-		"INSERT INTO item (id, title, description, price, status, moderation_status, moderation_reason, seller_id, photo_image_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		it.Id, it.Title, it.Description, it.Price, it.Status, it.ModerationStatus, it.ModerationReason, it.Seller.Id, nullIfEmpty(it.PhotoImageId), it.CreatedAt,
+		"INSERT INTO item (id, title, description, price, status, moderation_status, moderation_reason, seller_id, photo_image_id, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		it.Id, it.Title, it.Description, it.Price, it.Status, it.ModerationStatus, it.ModerationReason, it.Seller.Id, nullIfEmpty(it.PhotoImageId), itemTagsJSON(it.Tags), it.CreatedAt,
 	)
 	if err != nil {
 		if rbErr := tx.Rollback(); rbErr != nil {
@@ -224,6 +230,18 @@ func escapeLike(s string) string {
 // nullIfEmpty は空文字を NULL にする（外部キーの列に ” を入れないため）。
 func nullIfEmpty(s string) any {
 	if s == "" {
+		return nil
+	}
+	return s
+}
+
+// itemTagsJSON はタグを JSON の配列にする（無ければ NULL）。日本語はそのまま（LIKE で探せるように）。
+func itemTagsJSON(tags []string) any {
+	if len(tags) == 0 {
+		return nil
+	}
+	s, err := encodeTags(tags)
+	if err != nil {
 		return nil
 	}
 	return s
