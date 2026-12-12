@@ -47,7 +47,7 @@ func main() {
 	itemPhotos := &usecase.ItemPhotoUsecase{Store: itemDao, Images: images, Gen: photoGen}
 	// 写真の無い既存の商品すべてに、起動時に AI が写真を描く（何台起動しても1台だけ。本人の指示 2026-12-12）
 	go fillItemPhotos(db, itemPhotos)
-	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Tagger: &usecase.GeminiTagger{Gen: tagClient(projectID)}, Photos: photoGen, Limit: usecase.NewLimiter(10, time.Minute)}
+	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Tagger: &usecase.GeminiTagger{Gen: tagClient(projectID)}, Photos: photoGen, Prices: itemDao, Limit: usecase.NewLimiter(10, time.Minute)}
 	imageCtrl := &controller.ImageController{Usecase: &usecase.ImageUsecase{Store: images, Avatars: images, Limit: usecase.NewLimiter(10, time.Minute)}, Auth: authz}
 	itemCtrl := &controller.ItemController{Usecase: items, Auth: authz}
 	meCtrl := &controller.MeController{Usecase: members, Auth: authz}

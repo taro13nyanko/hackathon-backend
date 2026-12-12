@@ -34,6 +34,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "already_registered")
 	case errors.Is(err, model.ErrAlreadySold):
 		writeError(w, http.StatusConflict, "already_sold")
+	case errors.Is(err, model.ErrNotLower):
+		writeError(w, http.StatusConflict, "not_lower")
 	case errors.Is(err, model.ErrOwnItem):
 		writeError(w, http.StatusConflict, "own_item")
 	case errors.Is(err, model.ErrNoSeller):

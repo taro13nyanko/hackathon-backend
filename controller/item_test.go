@@ -107,7 +107,7 @@ func newAppHandler(mod usecase.Moderator, likeLimit *usecase.Limiter) (http.Hand
 	a := &Auth{Verifier: fakeVerifier{}, Members: members}
 	mux := http.NewServeMux()
 	itemStore := &memItemStore{}
-	items := &usecase.ItemUsecase{Store: itemStore, Moderator: mod}
+	items := &usecase.ItemUsecase{Store: itemStore, Moderator: mod, Prices: itemStore}
 	(&ItemController{Usecase: items, Auth: a}).Register(mux)
 	(&PurchaseController{Purchases: &usecase.PurchaseUsecase{Store: &memPurchaseStore{items: itemStore}}, Items: items, Auth: a}).Register(mux)
 	(&MeController{Usecase: members, Auth: a}).Register(mux)
