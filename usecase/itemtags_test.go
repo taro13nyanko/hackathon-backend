@@ -3,6 +3,7 @@ package usecase
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -86,4 +87,29 @@ func TestTagItemNeverBlocks(t *testing.T) {
 		t.Fatalf("一覧の物だけ: %v", got)
 	}
 	_ = model.Item{}
+}
+
+// メルカリのカテゴリ一覧が丸ごと入っているか（2026-12-12 のクロールは 22 大分類・2,892 件）。
+func TestMercariCategoriesComplete(t *testing.T) {
+	n := 0
+	tops := map[string]bool{}
+	for _, l := range MercariCategoryPaths {
+		parent, leaves, ok := strings.Cut(l, ": ")
+		if !ok {
+			t.Fatalf("「: 」の無い行: %q", l)
+		}
+		tops[strings.Split(parent, " > ")[0]] = true
+		n += len(strings.Split(leaves, " / "))
+	}
+	if n < 2400 || len(tops) != 22 {
+		t.Fatalf("一番細かい段 %d 件・大分類 %d 個（全部入っていない）", n, len(tops))
+	}
+	for _, w := range []string{"コンピュータ・IT", "本", "本・雑誌・漫画", "マグカップ・食器", "パソコンデスク", "ファッション", "レディース", "ポケモンカードゲーム"} {
+		if !ItemTagVocab[w] {
+			t.Errorf("%q がタグの名前に無い", w)
+		}
+	}
+	if ItemTagVocab["その他"] {
+		t.Error("「その他」はタグにしない")
+	}
 }

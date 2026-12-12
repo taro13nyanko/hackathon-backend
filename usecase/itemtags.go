@@ -25,7 +25,7 @@ const (
 //go:embed mercari_categories.txt
 var mercariCategoriesTxt string
 
-// MercariCategoryPaths は「大 > 中 > 小」の行（Gemini に見せる）。
+// MercariCategoryPaths はカテゴリ一覧の行（「大 > 中: 小 / 小 / …」。そのまま Gemini に見せる）。
 var MercariCategoryPaths = parseCategoryPaths(mercariCategoriesTxt)
 
 // ItemTagVocab はタグに使ってよい名前（どの段の名前でもよい。「その他」は使わない）。
@@ -42,10 +42,20 @@ func parseCategoryPaths(txt string) []string {
 	return out
 }
 
+// 行は「大 > 中: 小 / 小 / …」（親の段の後ろに「: 」で一番細かい段を並べる）。
+func categorySegments(line string) []string {
+	parent, leaves, _ := strings.Cut(line, ": ")
+	segs := strings.Split(parent, " > ")
+	if leaves != "" {
+		segs = append(segs, strings.Split(leaves, " / ")...)
+	}
+	return segs
+}
+
 func buildTagVocab(paths []string) map[string]bool {
 	v := map[string]bool{}
 	for _, p := range paths {
-		for _, seg := range strings.Split(p, " > ") {
+		for _, seg := range categorySegments(p) {
 			seg = strings.TrimSpace(seg)
 			if seg != "" && !strings.HasPrefix(seg, "その他") {
 				v[seg] = true
@@ -73,7 +83,7 @@ const itemTagSystem = `あなたはフリマアプリの出品にタグをつけ
 商品名と説明を読み、下の「カテゴリ一覧」の中から、この商品に当てはまる名前を選んで JSON だけを返してください。
 
 ## 選び方
-- 一覧に書かれている名前（「 > 」で区切られた1つ1つ）だけを、書かれているとおりの文字で使う。一覧に無い言葉は作らない。
+- 一覧に書かれている名前（「 > 」「: 」「 / 」で区切られた1つ1つ）だけを、書かれているとおりの文字で使う。一覧に無い言葉は作らない。
 - いちばん細かい段（右端）で当てはまる物を1つ選び、その上の段（中・大）も入れる。用途や特性で別の段にも当てはまるなら足してよい。
 - 全部で最大5個。当てはまる物が無ければ空の配列。
 - 「その他」は選ばない。
