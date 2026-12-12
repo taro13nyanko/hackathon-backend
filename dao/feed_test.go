@@ -51,7 +51,7 @@ func TestFeedDao(t *testing.T) {
 		`CREATE TABLE item (id CHAR(26) NOT NULL PRIMARY KEY, title VARCHAR(40) NOT NULL, description VARCHAR(1000) NOT NULL DEFAULT '',
 		  price INT NOT NULL, status VARCHAR(16) NOT NULL DEFAULT 'on_sale', seller_id CHAR(26) NULL,
 		  photo_image_id CHAR(26) NULL, figure_image_id CHAR(26) NULL, figure_caption VARCHAR(200) NOT NULL DEFAULT '',
-		  figure_json MEDIUMTEXT NULL, moderation_status VARCHAR(16) NOT NULL DEFAULT 'ok', moderation_reason VARCHAR(500) NULL,
+		  figure_json MEDIUMTEXT NULL, moderation_status VARCHAR(16) NOT NULL DEFAULT 'ok', moderation_reason VARCHAR(300) NOT NULL DEFAULT '',
 		  created_at DATETIME NOT NULL, CONSTRAINT fk_item_seller FOREIGN KEY (seller_id) REFERENCES users (id)) DEFAULT CHARSET = utf8mb4`,
 		`CREATE TABLE purchases (id CHAR(26) NOT NULL PRIMARY KEY, item_id CHAR(26) NOT NULL UNIQUE, buyer_id CHAR(26) NOT NULL,
 		  price INT NOT NULL, created_at DATETIME NOT NULL) DEFAULT CHARSET = utf8mb4`,
