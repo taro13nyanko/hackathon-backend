@@ -36,6 +36,7 @@ type ItemUsecase struct {
 	Moderator Moderator       // 出品の確認（禁止物の検知）。nil なら確認しない（ok）
 	Tagger    ItemTagger      // 出品のタグを AI が選ぶ（itemtags.go）。nil ならタグなし
 	Photos    PhotoGenerator  // 写真が無い出品に AI が写真を描く（itemphoto.go）。nil なら描かない
+	Prices    ItemPriceStore  // 値下げ（LowerPrice）。nil なら値下げできない
 	// PhotoTimeout は写真を描くのを待つ長さ（テスト用。0 なら ItemPhotoCreateTimeout）
 	PhotoTimeout time.Duration
 	Limit        *Limiter         // 出品の回数制限（nil なら無し）

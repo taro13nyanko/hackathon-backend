@@ -175,6 +175,21 @@ func (d *ItemDao) SetModeration(id, status string, reason *string) error {
 	return nil
 }
 
+// LowerPrice は出品中の商品の値段を下げる。出品者が sellerId で、出品中で、今の値段より安いときだけ変える（1文の UPDATE で、購入と同時でも食い違わない）。
+// 変えたら true。
+func (d *ItemDao) LowerPrice(id, sellerId string, price int) (bool, error) {
+	res, err := d.DB.Exec("UPDATE item SET price = ? WHERE id = ? AND seller_id = ? AND status = ? AND price > ?",
+		price, id, sellerId, model.ItemOnSale, price)
+	if err != nil {
+		return false, fmt.Errorf("db.Exec: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("RowsAffected: %w", err)
+	}
+	return n == 1, nil
+}
+
 // Insert はトランザクションで1件登録する（失敗したら Rollback）。出品者は必須。
 func (d *ItemDao) Insert(it model.Item) error {
 	if it.Seller == nil {

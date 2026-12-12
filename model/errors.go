@@ -12,6 +12,9 @@ var (
 	ErrOwnItem     = errors.New("own item")     // 自分が出品した商品
 )
 
+// ErrNotLower は値下げで、今の値段以上の値段を送ったとき（→ 409 not_lower）。
+var ErrNotLower = errors.New("not lower")
+
 var (
 	// ErrForbidden はやりとりの参加者でない人が見ようとしたとき（→ 403）。
 	ErrForbidden = errors.New("forbidden")
