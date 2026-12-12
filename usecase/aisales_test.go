@@ -161,20 +161,6 @@ func TestAIMatch(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Gemini が失敗したら 502 で、印は付けない（もう一度できる）
-	gen.err = errors.New("vertex 503")
-	if _, err := uc.AIMatch(context.Background(), feedMe, want.Id); !errors.Is(err, ErrAIUnavailable) {
-		t.Fatal("Gemini の失敗は ErrAIUnavailable", err)
-	}
-	if uc.AISales.(*fakeAISales).claimed[want.Id] {
-		t.Fatal("失敗したら印を外す")
-	}
-	// 読めない出力も 502
-	gen.err, gen.out = nil, "not json"
-	if _, err := uc.AIMatch(context.Background(), feedMe, want.Id); !errors.Is(err, ErrAIUnavailable) {
-		t.Fatal(err)
-	}
-
 	// 候補：AI オフ（三郎）・自分の商品・非公開・売れた・予算超え（m2 12000 > 10000×1.1）・語が合わない（椅子）は入らない
 	gen.out = picksJSON(want.Id, "ghost", "m1", "m5", "m2", "m8", "m3")
 	calls := gen.calls
@@ -209,8 +195,8 @@ func TestAIMatch(t *testing.T) {
 	if len(q.calls["s1/"+AgentPitchKind]) != 1 || len(q.calls["s5/"+AgentPitchKind]) != 10 {
 		t.Fatal("営業は出品者の1日の上限から数える", q.calls)
 	}
-	if len(q.calls["me/"+AIMatchKind]) != 3 {
-		t.Fatal("投稿者の ai_match の回数（失敗2回＋成功1回）", len(q.calls["me/"+AIMatchKind]))
+	if len(q.calls["me/"+AIMatchKind]) != 1 {
+		t.Fatal("投稿者の ai_match の回数（成功1回）", len(q.calls["me/"+AIMatchKind]))
 	}
 	logs := linkOf(uc).logs
 	if len(logs) != 1 || logs[0].UserId != "s1" || logs[0].Actor != model.ActorAI || logs[0].Action != model.AgentActionPitch || logs[0].TargetId != want.Id {
@@ -250,7 +236,8 @@ func TestAIMatchCandidatesCapAndEmpty(t *testing.T) {
 	want, _ := uc.CreatePost(feedMe, model.FeedPostReq{Kind: model.FeedWant, Body: "ノートが欲しい"}, model.ViaHuman)
 	gen.out = `{"picks":[]}`
 	res, err := uc.AIMatch(context.Background(), feedMe, want.Id)
-	if err != nil || len(res.Pitches) != 0 || res.Pitches == nil {
+	// Gemini が1件も選ばなければ、決まった文面で上位の候補から AIPicksMax 件まで埋める
+	if err != nil || len(res.Pitches) != AIPicksMax || !strings.Contains(res.Pitches[0].Body, "でお譲りできます") {
 		t.Fatal(res, err)
 	}
 	if n := strings.Count(gen.prompt, "item_id: "); n != AICandidatesMax {
@@ -345,8 +332,15 @@ func TestAIPitchRun(t *testing.T) {
 	gen.err = errors.New("boom")
 	w3, _ := uc.CreatePost(feedU2, model.FeedPostReq{Kind: model.FeedWant, Body: "モニター もう1台"}, model.ViaHuman)
 	_ = w3
-	if _, err := uc.AIPitchRun(context.Background(), feedMe); !errors.Is(err, ErrAIUnavailable) {
+	// Gemini が失敗しても、決まった文面で営業する（エラーにしない）
+	res3, err := uc.AIPitchRun(context.Background(), feedMe)
+	if err != nil {
 		t.Fatal(err)
+	}
+	for _, pt := range res3.Pitches {
+		if !strings.Contains(pt.Body, "でお譲りできます") {
+			t.Fatalf("決まった文面: %+v", pt)
+		}
 	}
 }
 
@@ -417,7 +411,7 @@ func TestAIBodyClaimsOK(t *testing.T) {
 		"8000円に値下げします。":         false,
 		"8,000円でいかがですか。":        false,
 		"1万円です。":                true, // 欲しいものの予算（10000）はそのまま書いてよい
-		"ご予算1万円以内の9,000円です。":   true,
+		"ご予算1万円以内の9,000円です。":    true,
 		"2万円です。":                false,
 		"新品です。":                 false,
 		"この商品は壊れているのでおすすめしません。": false,
@@ -466,10 +460,40 @@ func TestAIMatchRaceDoesNotConsumeQuota(t *testing.T) {
 		_ = store.InsertPitch(model.NewPitch(want.Id, "人", model.Seller{Id: "s5"}, model.ItemCard{Id: "m8"}, model.ViaHuman, now))
 	}
 	res, err := uc.AIMatch(context.Background(), feedMe, want.Id)
-	if err != nil || len(res.Pitches) != 0 {
+	if err != nil {
 		t.Fatal(res, err)
+	}
+	for _, pt := range res.Pitches { // 先に営業された出品者（一郎・五郎）には営業しない（決まった文面で埋めるときも）
+		if pt.Author.Id == "s1" || pt.Author.Id == "s5" {
+			t.Fatal("先に営業された出品者", pt)
+		}
 	}
 	if len(q.calls["s1/"+AgentPitchKind]) != 0 || len(q.calls["s5/"+AgentPitchKind]) != 0 {
 		t.Fatal("営業できなかった分は回数を使わない", q.calls)
+	}
+}
+
+// Gemini が失敗した・読めない・全部捨てたときは、決まった文面の営業で埋める（予算・自分の商品などの検査は同じ）。
+func TestAIMatchFallsBackToTemplate(t *testing.T) {
+	for name, set := range map[string]func(g *fakeSalesGen){
+		"失敗":   func(g *fakeSalesGen) { g.err = errors.New("vertex 503") },
+		"読めない": func(g *fakeSalesGen) { g.out = "not json" },
+		"作り話だけ": func(g *fakeSalesGen) {
+			g.out = `{"picks":[{"post_id":"x","item_id":"ghost","body":"どうですか","reason":"x"}]}`
+		},
+	} {
+		now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+		uc, _, _, gen := newAIUC(&now)
+		want, _ := uc.CreatePost(feedMe, model.FeedPostReq{Kind: model.FeedWant, Body: "モニターを探しています", Budget: 10000}, model.ViaHuman)
+		set(gen)
+		res, err := uc.AIMatch(context.Background(), feedMe, want.Id)
+		if err != nil || len(res.Pitches) == 0 {
+			t.Fatalf("%s: %+v %v", name, res, err)
+		}
+		for _, pt := range res.Pitches {
+			if pt.Via != model.ViaAI || pt.Item.Price > 11000 || pt.Author.Id == feedMe.Id || !strings.Contains(pt.Body, pt.Item.Title) {
+				t.Fatalf("%s: 予算内・他人の商品・商品名入りの文面: %+v", name, pt)
+			}
+		}
 	}
 }

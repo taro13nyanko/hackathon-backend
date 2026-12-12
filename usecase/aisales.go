@@ -335,14 +335,38 @@ func (uc *FeedUsecase) runAISales(ctx context.Context, cands []aiCand, onePerPos
 	}
 	ctx, cancel := context.WithTimeout(ctx, AISalesTimeout)
 	defer cancel()
+	// Gemini が失敗した・答えが読めない・答えが全部検査で落ちたときは、決まった文面の営業（fallbackPicks）で埋める。
+	// 候補（出品中・予算内・AI 自動営業オン・語が重なる）があるのに営業が0件にならないように（2026-12-12 Muse の報告：
+	// 投稿に AI の営業が1件も来なかった）。予算・回数・重複の検査は同じものを通す
+	var picks []aiPick
 	raw, err := uc.SalesGen.GenerateFromImages(ctx, aiSalesSystem, aiSalesPrompt(cands), []gemini.Image{})
-	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrAIUnavailable, err)
+	if err == nil {
+		picks, err = parseAIPicks(raw)
 	}
-	picks, err := parseAIPicks(raw)
 	if err != nil {
-		return nil, fmt.Errorf("%w: %v", ErrAIUnavailable, err)
+		log.Printf("fail: ai sales, fall back to template pitches, %v", err)
+		picks = nil
 	}
+	out, err = uc.saveAIPicks(cands, picks, onePerPost)
+	if err != nil || len(out) > 0 {
+		return out, err
+	}
+	return uc.saveAIPicks(cands, fallbackPicks(cands), onePerPost)
+}
+
+// fallbackPicks は Gemini を使わない営業の文面（語の重なりの多い順の候補から）。値段は商品の値段だけを書く。
+func fallbackPicks(cands []aiCand) []aiPick {
+	out := make([]aiPick, 0, len(cands))
+	for _, c := range cands {
+		body := "「" + c.item.Title + "」を" + yen(c.item.Price) + "でお譲りできます。ご検討ください。"
+		out = append(out, aiPick{PostId: c.post.Id, ItemId: c.item.Id, Body: body, Reason: "欲しいものの言葉と、予算に合う出品"})
+	}
+	return out
+}
+
+// saveAIPicks は picks を検査して営業として保存し、メッセージで届ける（最大 AIPicksMax 件）。
+func (uc *FeedUsecase) saveAIPicks(cands []aiCand, picks []aiPick, onePerPost bool) ([]model.Pitch, error) {
+	out := []model.Pitch{}
 	byKey := map[string]aiCand{}
 	byItem := map[string][]aiCand{}
 	for _, c := range cands {
