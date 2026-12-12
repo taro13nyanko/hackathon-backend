@@ -35,6 +35,7 @@ type ItemCard struct {
 	Price         int    `json:"price"`
 	Status        string `json:"status"` // on_sale / sold
 	PhotoImageId  string `json:"photo_image_id"`
+	PhotoAI       bool   `json:"photo_ai"` // 写真を AI が描いたか
 	FigureImageId string `json:"figure_image_id"`
 	HasFigure     bool   `json:"has_figure"` // 3D 模型の設計図が保存済みか
 }
@@ -107,6 +108,7 @@ func CardOf(it Item) ItemCard {
 		Price:         it.Price,
 		Status:        it.Status,
 		PhotoImageId:  it.PhotoImageId,
+		PhotoAI:       it.PhotoAI,
 		FigureImageId: it.FigureImageId,
 		HasFigure:     len(it.Figure) > 0 && string(it.Figure) != "null",
 	}
@@ -199,6 +201,7 @@ var (
 	ErrPitchExists = errors.New("pitch exists") // 同じ投稿に同じ商品で2回営業した（→ 409）
 	ErrOwnPost     = errors.New("own post")     // 自分の投稿に営業した（→ 409）
 	ErrNotWant     = errors.New("not want")     // 欲しいもの以外の投稿に営業した（→ 409）
+	ErrOverBudget  = errors.New("over budget")  // Muse の営業が予算（＋出品者が決めた超過の幅）を超えた（→ 422）
 	ErrAIOff       = errors.New("ai off")       // AI 自動営業がオフ（→ 409 ai_off）
 )
 
@@ -220,4 +223,18 @@ type ComposeRes struct {
 	Budget int      `json:"budget"` // 0＝指定なし
 	Tags   []string `json:"tags"`   // 5個まで（# なし）
 	Place  string   `json:"place"`
+}
+
+// PitchPick は「AI のおすすめ営業」の1件（GET /me/pitch-picks）。
+type PitchPick struct {
+	Pitch          Pitch  `json:"pitch"`
+	Reason         string `json:"reason"`          // 選んだ理由（1文）
+	Want           string `json:"want"`            // 営業が届いた欲しいものの本文
+	ConversationId string `json:"conversation_id"` // その営業が届いたやりとり（メッセージ）の ID。作れなければ空
+}
+
+// PitchPicksRes は GET /me/pitch-picks。
+type PitchPicksRes struct {
+	Picks []PitchPick `json:"picks"`
+	ByAI  bool        `json:"by_ai"` // Gemini が選んだか（false なら決まった規則で並べた）
 }

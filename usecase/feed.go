@@ -111,6 +111,10 @@ type FeedUsecase struct {
 	AISales    AISalesStore
 	SalesGen   ImageGenerator // 営業する商品を選ぶ（AISalesSchema）
 	ComposeGen ImageGenerator // 走り書きを整える（ComposeSchema）
+
+	// 営業をメッセージで届ける・AI のおすすめ営業（pitchdm.go）。DMs が nil なら届けない、PickGen が nil なら規則で並べる
+	DMs     DMStore
+	PickGen ImageGenerator // PitchPickSchema
 }
 
 func (uc *FeedUsecase) now() time.Time {
@@ -188,6 +192,8 @@ func (uc *FeedUsecase) attachPitches(posts []model.FeedPost, me string, keep int
 				posts[i].PitchedByMe = true
 			}
 		}
+		// 営業はメッセージで届くので、ほかの人の営業はフィードに出さない（投稿した本人と、営業した本人の分だけ）
+		ps = visiblePitches(posts[i], ps, me)
 		if keep > 0 && len(ps) > keep {
 			ps = ps[len(ps)-keep:]
 		}
@@ -366,16 +372,13 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 	if !ok {
 		return model.Pitch{}, ErrInvalidInput
 	}
-	var settings model.AgentSettings
-	if via == model.ViaMuse {
-		s, err := uc.agentSettings(me.Id)
-		if err != nil {
-			return model.Pitch{}, err
-		}
-		if !s.AllowPitch {
-			return model.Pitch{}, model.ErrAgentNotAllowed
-		}
-		settings = s
+	// 予算の超過の幅（price_margin_pct）は出品者の設定（無ければ既定の 10%）。Muse の書き込みは本人の許可も要る
+	settings, err := uc.agentSettings(me.Id)
+	if err != nil {
+		return model.Pitch{}, err
+	}
+	if via == model.ViaMuse && !settings.AllowPitch {
+		return model.Pitch{}, model.ErrAgentNotAllowed
 	}
 	post, err := uc.Store.FindPost(postId)
 	if err != nil {
@@ -390,6 +393,10 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 	card, err := uc.ownSellable(me, req.ItemId)
 	if err != nil {
 		return model.Pitch{}, err
+	}
+	// 営業できるのは「予算＋出品者が決めた超過の幅」までの商品だけ（Muse も画面からの人も。モデルに任せず Go で止める）
+	if !withinBudget(card.Price, post.Budget, settings) {
+		return model.Pitch{}, model.ErrOverBudget
 	}
 	// 同じ商品でもう営業していれば、回数を減らさずに 409（ループするエージェントが 429 に化けないように）。
 	// 同時に来た分は DB の UNIQUE が止める
@@ -415,6 +422,7 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 	if err := uc.Store.InsertPitch(pt); err != nil {
 		return model.Pitch{}, err
 	}
+	uc.deliverPitch(post, pt) // 営業はメッセージで届ける（pitchdm.go）
 	if via == model.ViaMuse {
 		summary := post.Author.DisplayName + "さんの投稿に「" + card.Title + " " + yen(card.Price) + "」を営業"
 		writeAgentLog(uc.Link, me.Id, model.AgentActionPitch, summary, postId, pt.CreatedAt)

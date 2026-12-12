@@ -29,10 +29,14 @@ type Item struct {
 	// 写真と、Gemini が作る模型の絵（images テーブルの ID。無ければ空）。画像は GET /images/{id}
 	PhotoImageId  string `json:"photo_image_id"`
 	FigureImageId string `json:"figure_image_id"`
+	// 写真を AI が描いたか（出品者が写真を付けなかった商品に、AI が作った見本の写真。画面で「AI 生成」と出す）
+	PhotoAI       bool   `json:"photo_ai"`
 	FigureCaption string `json:"figure_caption"`
 	// 保存された模型の設計図（POST /figures が返す形の JSON）。無ければ null。PUT /items/{id}/figure で保存する
-	Figure    json.RawMessage `json:"figure"`
-	CreatedAt time.Time       `json:"created_at"`
+	Figure json.RawMessage `json:"figure"`
+	// AI が出品時につけたタグ（メルカリのカテゴリ名。無ければ []）
+	Tags      []string  `json:"tags"`
+	CreatedAt time.Time `json:"created_at"`
 	// 出品の確認の状態（ok / review / hidden）はだれにでも返す（画面の「確認中」の印）。
 	// 理由は出品者本人と管理者のときだけ入れ、ほかの人には空文字にする（usecase が消す）
 	ModerationStatus string `json:"moderation_status"`
@@ -67,6 +71,11 @@ type ItemCreateRes struct {
 	Id               string `json:"id"`
 	ModerationStatus string `json:"moderation_status"`
 	ModerationReason string `json:"moderation_reason"`
+	// AI がつけたタグ（無ければ []）
+	Tags []string `json:"tags"`
+	// 商品の写真（無ければ空）と、それを AI が描いたか（写真を付けずに出品したとき）
+	PhotoImageId string `json:"photo_image_id"`
+	PhotoAI      bool   `json:"photo_ai"`
 }
 
 // ModerationUpdateReq は PUT /admin/items/{id}/moderation のリクエストボディ。

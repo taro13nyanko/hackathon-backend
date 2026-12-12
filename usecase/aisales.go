@@ -401,6 +401,7 @@ func (uc *FeedUsecase) runAISales(ctx context.Context, cands []aiCand, onePerPos
 			}
 			return out, err
 		}
+		uc.deliverPitch(c.post, pt) // 営業はメッセージで届ける（pitchdm.go）
 		used[c.key()], sellerPost[c.post.Id+"|"+seller], postDone[c.post.Id] = true, true, true
 		reason := cleanAIText(pk.Reason, AIReasonMax)
 		summary := "AI 営業担当が" + c.post.Author.DisplayName + "さんの欲しいものに「" + c.item.Title + " " + yen(c.item.Price) + "」を営業"
