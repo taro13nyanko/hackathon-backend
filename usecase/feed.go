@@ -106,6 +106,11 @@ type FeedUsecase struct {
 	Link      LinkStore
 	LikeLimit *Limiter // 投稿へのいいね（nil なら無し）
 	Social    *Limiter // つながり・プロフィール・権限スイッチの書き込み（nil なら無し）
+
+	// AI 営業担当（aisales.go）。AISales が nil なら ai-match は 502、ai_pitch_today は 0
+	AISales    AISalesStore
+	SalesGen   ImageGenerator // 営業する商品を選ぶ（AISalesSchema）
+	ComposeGen ImageGenerator // 走り書きを整える（ComposeSchema）
 }
 
 func (uc *FeedUsecase) now() time.Time {

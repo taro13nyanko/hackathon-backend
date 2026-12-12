@@ -138,6 +138,10 @@ func main() {
 	if err := dao.EnsureLinkMatch(db); err != nil {
 		log.Printf("fail: LinkMatch の表の準備, %v", err)
 	}
+	// AI 営業担当（AI 自動営業のスイッチ・行動ログの actor・投稿の ai_matched_at）。列は起動時に足す
+	if err := dao.EnsureAIAgent(db); err != nil {
+		log.Printf("fail: AI 営業担当の列の準備, %v", err)
+	}
 	feedDao := &dao.FeedDao{DB: db}
 	linkDao := &dao.LinkDao{DB: db}
 	feedCtrl := &controller.FeedController{
@@ -147,6 +151,20 @@ func main() {
 			Link:      linkDao,
 			LikeLimit: usecase.NewLimiter(usecase.PostLikePerMinute, time.Minute),
 			Social:    usecase.NewLimiter(usecase.SocialPerMinute, time.Minute),
+			// AI 営業担当：説明文と同じ軽いモデルで、出力の形（JSON Schema）を決めて呼ぶ
+			AISales: feedDao,
+			SalesGen: &gemini.Client{
+				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+				JSONSchema: usecase.AISalesSchema,
+			},
+			ComposeGen: &gemini.Client{
+				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+				JSONSchema: usecase.ComposeSchema,
+			},
 		},
 		// 返信の下書き：送るときは DM の送信（dmCtrl と同じ DMUsecase）を通す。「別案を生成」は説明文と同じ軽いモデル
 		Drafts: &usecase.DraftUsecase{

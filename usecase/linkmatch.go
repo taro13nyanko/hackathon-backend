@@ -259,6 +259,11 @@ func (uc *FeedUsecase) fillProfile(p *model.MemberProfile, viewer *model.Member,
 	if p.RecentSold, p.RecentBought, err = uc.Link.RecentTitles(memberId, RecentTitles); err != nil {
 		return err
 	}
+	if uc.AISales != nil {
+		if p.AIPitchToday, err = uc.AISales.CountAIPitches(memberId, now.Add(-24*time.Hour)); err != nil {
+			return err
+		}
+	}
 	if p.RecentSold == nil {
 		p.RecentSold = []string{}
 	}
@@ -604,14 +609,14 @@ func (uc *FeedUsecase) Suggestions(me model.Member) ([]model.ConnectionSuggestio
 // agentSettings は userId の権限スイッチ（行が無い・Link が無ければ既定値）。
 func (uc *FeedUsecase) agentSettings(userId string) (model.AgentSettings, error) {
 	if uc.Link == nil {
-		return model.DefaultAgentSettings(), nil
+		return defaultSettings(), nil
 	}
 	s, found, err := uc.Link.AgentSettings(userId)
 	if err != nil {
 		return model.AgentSettings{}, err
 	}
 	if !found {
-		return model.DefaultAgentSettings(), nil
+		return defaultSettings(), nil
 	}
 	return s, nil
 }
@@ -624,7 +629,7 @@ func (uc *FeedUsecase) AgentSettings(me model.Member) (model.AgentSettings, erro
 // SaveAgentSettings は PUT /me/agent-settings（全項目が必要）。
 func (uc *FeedUsecase) SaveAgentSettings(me model.Member, req model.AgentSettingsReq) (model.AgentSettings, error) {
 	if me.Id == "" || req.AllowPost == nil || req.AllowPitch == nil || req.AllowDraft == nil || req.DailyPitchMax == nil ||
-		req.Places == nil || req.PriceMarginPct == nil || req.MinCondition == nil {
+		req.Places == nil || req.PriceMarginPct == nil || req.MinCondition == nil || req.AIAutoPitch == nil {
 		return model.AgentSettings{}, ErrInvalidInput
 	}
 	places, ok := cleanOptional(*req.Places, PlacesMax)
@@ -643,7 +648,7 @@ func (uc *FeedUsecase) SaveAgentSettings(me model.Member, req model.AgentSetting
 	s := model.AgentSettings{
 		AllowPost: *req.AllowPost, AllowPitch: *req.AllowPitch, AllowDraft: *req.AllowDraft,
 		DailyPitchMax: *req.DailyPitchMax, Places: places, PriceMarginPct: *req.PriceMarginPct, MinCondition: *req.MinCondition,
-		UpdatedAt: &at,
+		AIAutoPitch: *req.AIAutoPitch, UpdatedAt: &at,
 	}
 	if err := uc.Link.SaveAgentSettings(me.Id, s); err != nil {
 		return model.AgentSettings{}, err

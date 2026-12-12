@@ -25,6 +25,7 @@ const (
 const (
 	ViaHuman = "human" // 本人が画面から
 	ViaMuse  = "muse"  // 本人の AI エージェントが API から
+	ViaAI    = "ai"    // アプリに組み込まれた AI 営業担当（Gemini）が、出品者の代わりに
 )
 
 // ItemCard は投稿・営業に付ける商品の要約（一覧に出す分だけ）。
@@ -159,7 +160,8 @@ type MemberProfile struct {
 	ConnectionState  string     `json:"connection_state"` // self / none / pending_out / pending_in / connected
 	RecentSold       []string   `json:"recent_sold"`      // 商品名、新しい順に5件まで
 	RecentBought     []string   `json:"recent_bought"`
-	Agent            *AgentInfo `json:"agent"` // 連携していなければ null
+	Agent            *AgentInfo `json:"agent"`          // 連携していなければ null
+	AIPitchToday     int        `json:"ai_pitch_today"` // 直近24時間に AI 営業担当がこの人の代わりにした営業の数
 }
 
 // AgentTokenStatus は GET /me/agent-token（トークンの値は返さない）。
@@ -197,4 +199,25 @@ var (
 	ErrPitchExists = errors.New("pitch exists") // 同じ投稿に同じ商品で2回営業した（→ 409）
 	ErrOwnPost     = errors.New("own post")     // 自分の投稿に営業した（→ 409）
 	ErrNotWant     = errors.New("not want")     // 欲しいもの以外の投稿に営業した（→ 409）
+	ErrAIOff       = errors.New("ai off")       // AI 自動営業がオフ（→ 409 ai_off）
 )
+
+// ---- AI 営業担当（sql/013_ai_agent.sql） ----
+
+// AIPitchesRes は POST /feed/posts/{id}/ai-match・POST /me/ai-pitch/run（AI が今回つくった営業。無ければ []）。
+type AIPitchesRes struct {
+	Pitches []Pitch `json:"pitches"`
+}
+
+// ComposeReq は POST /feed/compose（走り書き 1〜200文字）。
+type ComposeReq struct {
+	Text string `json:"text"`
+}
+
+// ComposeRes は POST /feed/compose（欲しいものの投稿の下書き）。
+type ComposeRes struct {
+	Body   string   `json:"body"`
+	Budget int      `json:"budget"` // 0＝指定なし
+	Tags   []string `json:"tags"`   // 5個まで（# なし）
+	Place  string   `json:"place"`
+}

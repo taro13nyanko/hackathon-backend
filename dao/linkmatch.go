@@ -433,9 +433,9 @@ func (d *LinkDao) ListConnections(userId string) ([]model.Connection, error) {
 func (d *LinkDao) AgentSettings(userId string) (model.AgentSettings, bool, error) {
 	var s model.AgentSettings
 	var at time.Time
-	err := d.DB.QueryRow("SELECT allow_post, allow_pitch, allow_draft, daily_pitch_max, places, price_margin_pct, min_condition, updated_at"+
+	err := d.DB.QueryRow("SELECT allow_post, allow_pitch, allow_draft, daily_pitch_max, places, price_margin_pct, min_condition, ai_auto_pitch, updated_at"+
 		" FROM agent_settings WHERE user_id = ?", userId).
-		Scan(&s.AllowPost, &s.AllowPitch, &s.AllowDraft, &s.DailyPitchMax, &s.Places, &s.PriceMarginPct, &s.MinCondition, &at)
+		Scan(&s.AllowPost, &s.AllowPitch, &s.AllowDraft, &s.DailyPitchMax, &s.Places, &s.PriceMarginPct, &s.MinCondition, &s.AIAutoPitch, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return model.AgentSettings{}, false, nil
 	}
@@ -451,11 +451,11 @@ func (d *LinkDao) SaveAgentSettings(userId string, s model.AgentSettings) error 
 	if s.UpdatedAt != nil {
 		at = *s.UpdatedAt
 	}
-	_, err := d.DB.Exec("INSERT INTO agent_settings (user_id, allow_post, allow_pitch, allow_draft, daily_pitch_max, places, price_margin_pct, min_condition, updated_at)"+
-		" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE allow_post = VALUES(allow_post), allow_pitch = VALUES(allow_pitch),"+
+	_, err := d.DB.Exec("INSERT INTO agent_settings (user_id, allow_post, allow_pitch, allow_draft, daily_pitch_max, places, price_margin_pct, min_condition, ai_auto_pitch, updated_at)"+
+		" VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON DUPLICATE KEY UPDATE allow_post = VALUES(allow_post), allow_pitch = VALUES(allow_pitch),"+
 		" allow_draft = VALUES(allow_draft), daily_pitch_max = VALUES(daily_pitch_max), places = VALUES(places),"+
-		" price_margin_pct = VALUES(price_margin_pct), min_condition = VALUES(min_condition), updated_at = VALUES(updated_at)",
-		userId, s.AllowPost, s.AllowPitch, s.AllowDraft, s.DailyPitchMax, s.Places, s.PriceMarginPct, s.MinCondition, at)
+		" price_margin_pct = VALUES(price_margin_pct), min_condition = VALUES(min_condition), ai_auto_pitch = VALUES(ai_auto_pitch), updated_at = VALUES(updated_at)",
+		userId, s.AllowPost, s.AllowPitch, s.AllowDraft, s.DailyPitchMax, s.Places, s.PriceMarginPct, s.MinCondition, s.AIAutoPitch, at)
 	if err != nil {
 		return fmt.Errorf("save agent settings: %w", err)
 	}
@@ -463,8 +463,12 @@ func (d *LinkDao) SaveAgentSettings(userId string, s model.AgentSettings) error 
 }
 
 func (d *LinkDao) InsertAgentLog(l model.AgentLog) error {
-	_, err := d.DB.Exec("INSERT INTO agent_logs (id, user_id, action, summary, target_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-		l.Id, l.UserId, l.Action, l.Summary, l.TargetId, l.CreatedAt)
+	actor := l.Actor
+	if actor == "" {
+		actor = model.ActorMuse
+	}
+	_, err := d.DB.Exec("INSERT INTO agent_logs (id, user_id, actor, action, summary, target_id, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+		l.Id, l.UserId, actor, l.Action, l.Summary, l.TargetId, l.CreatedAt)
 	if err != nil {
 		return fmt.Errorf("insert agent_log: %w", err)
 	}
@@ -472,7 +476,7 @@ func (d *LinkDao) InsertAgentLog(l model.AgentLog) error {
 }
 
 func (d *LinkDao) ListAgentLogs(userId string, limit int) ([]model.AgentLog, error) {
-	rows, err := d.DB.Query("SELECT id, user_id, action, summary, target_id, created_at FROM agent_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?", userId, limit)
+	rows, err := d.DB.Query("SELECT id, user_id, actor, action, summary, target_id, created_at FROM agent_logs WHERE user_id = ? ORDER BY id DESC LIMIT ?", userId, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list agent_logs: %w", err)
 	}
@@ -480,7 +484,7 @@ func (d *LinkDao) ListAgentLogs(userId string, limit int) ([]model.AgentLog, err
 	out := []model.AgentLog{}
 	for rows.Next() {
 		var l model.AgentLog
-		if err := rows.Scan(&l.Id, &l.UserId, &l.Action, &l.Summary, &l.TargetId, &l.CreatedAt); err != nil {
+		if err := rows.Scan(&l.Id, &l.UserId, &l.Actor, &l.Action, &l.Summary, &l.TargetId, &l.CreatedAt); err != nil {
 			return nil, fmt.Errorf("scan agent_log: %w", err)
 		}
 		out = append(out, l)

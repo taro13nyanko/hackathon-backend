@@ -30,8 +30,12 @@ import (
 //	GET    /me/connection-suggestions   つながりの候補（5人まで、reason つき）
 //	GET    /me/matches                  自分の欲しいものに合う出品（5件まで、ItemCard＋reason）
 //	GET    /me/agent-settings           Muse の権限スイッチ（行が無ければ既定値）
-//	PUT    /me/agent-settings           全項目を送る {allow_post, allow_pitch, allow_draft, daily_pitch_max, places, price_margin_pct, min_condition}
-//	GET    /me/agent-log                Muse の行動ログ（新しい順）。?limit=1〜50（既定20）
+//	PUT    /me/agent-settings           全項目を送る {allow_post, allow_pitch, allow_draft, daily_pitch_max, places, price_margin_pct, min_condition, ai_auto_pitch}
+//	GET    /me/agent-log                Muse と AI 営業担当の行動ログ（新しい順、actor: muse / ai）。?limit=1〜50（既定20）
+//	POST   /feed/posts/{id}/ai-match    AI 営業担当が欲しいものに営業しに来る → {pitches}（投稿者本人だけ 403、want 以外 409 not_want、
+//	                                    1投稿1回。2回目は今ある via=ai の営業を返す。Gemini の失敗は 502 ai_unavailable。10分10回・1日40回）
+//	POST   /me/ai-pitch/run             自分の AI 営業担当がほかの人の欲しいものに営業しに行く → {pitches}（ai_auto_pitch が false なら 409 ai_off。10分5回・1日20回）
+//	POST   /feed/compose                走り書き {text 1〜200文字} → {body, budget, tags, place}（Gemini。10分10回・1日40回）
 //	POST   /items/{id}/rating           出品者を評価 {stars 1〜5, comment} → 201。買った人だけ（403）、売れていない 409 not_sold、2回目 409 already_rated
 //	GET    /items/{id}/rating           自分の評価 {rated, stars, comment}（買った本人だけ、ほかは 403）
 //	GET    /conversations/{id}/drafts   自分の開いている返信の下書き（新しい順）
@@ -46,7 +50,7 @@ import (
 //
 //	GET    /agent/context               自分の出品中・自分の欲しいもの・ほかの人の欲しいもの・守ること
 //	GET    /agent/feed                  GET /feed と同じ
-//	POST   /agent/posts                 投稿する（via=muse）
+//	POST   /agent/posts                 投稿する（via=muse）。欲しいものなら、続けて AI 営業担当の ai-match をサーバーが流す（失敗はログだけ）
 //	POST   /agent/posts/{id}/pitches    営業する（via=muse）
 //	GET    /agent/conversations         自分のやりとり（新しい順20件、各最新20件のメッセージ・mine つき）
 //	POST   /agent/conversations/{id}/drafts  返信の下書きを置く {body} → 201（参加者でなければ 404）
@@ -157,6 +161,9 @@ func (c *FeedController) writePost(w http.ResponseWriter, r *http.Request, me mo
 	if err != nil {
 		writeErr(w, err)
 		return
+	}
+	if via == model.ViaMuse {
+		c.Usecase.AIMatchAfterAgentPost(r.Context(), me, p) // 欲しいものなら売り手側の AI 営業担当を呼ぶ（失敗はログだけ）
 	}
 	writeJSON(w, http.StatusCreated, p)
 }

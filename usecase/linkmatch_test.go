@@ -357,7 +357,7 @@ func TestAgentPermissions(t *testing.T) {
 	i := func(v int) *int { return &v }
 	str := func(v string) *string { return &v }
 	req := model.AgentSettingsReq{AllowPost: b(false), AllowPitch: b(false), AllowDraft: b(false), DailyPitchMax: i(2),
-		Places: str("駒場<b onclick=x>図書館</b>"), PriceMarginPct: i(20), MinCondition: str(model.ConditionGood)}
+		Places: str("駒場<b onclick=x>図書館</b>"), PriceMarginPct: i(20), MinCondition: str(model.ConditionGood), AIAutoPitch: b(true)}
 	s, err := uc.SaveAgentSettings(feedMe, req)
 	if err != nil || s.Places != "駒場図書館</b>" && s.Places != "駒場図書館" || s.UpdatedAt == nil {
 		t.Fatalf("%+v %v", s, err)
@@ -371,6 +371,14 @@ func TestAgentPermissions(t *testing.T) {
 	bad.MinCondition = nil
 	if _, err := uc.SaveAgentSettings(feedMe, bad); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal("全項目が要る", err)
+	}
+	bad = req
+	bad.AIAutoPitch = nil
+	if _, err := uc.SaveAgentSettings(feedMe, bad); !errors.Is(err, ErrInvalidInput) {
+		t.Fatal("ai_auto_pitch も要る", err)
+	}
+	if !s.AIAutoPitch {
+		t.Fatal("ai_auto_pitch を保存する", s)
 	}
 
 	want, _ := uc.CreatePost(feedU2, model.FeedPostReq{Kind: model.FeedWant, Body: "ライト"}, model.ViaHuman)

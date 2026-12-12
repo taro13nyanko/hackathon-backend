@@ -138,6 +138,7 @@ type AgentSettings struct {
 	Places         string     `json:"places"`           // 受け渡しできる場所（0〜200文字）
 	PriceMarginPct int        `json:"price_margin_pct"` // 相手の予算の何% 超までの商品を営業してよいか（0〜50）
 	MinCondition   string     `json:"min_condition"`    // any / good / like_new
+	AIAutoPitch    bool       `json:"ai_auto_pitch"`    // アプリの AI 営業担当が自動で営業してよいか
 	UpdatedAt      *time.Time `json:"updated_at"`       // まだ保存していなければ null
 }
 
@@ -158,6 +159,7 @@ type AgentSettingsReq struct {
 	Places         *string `json:"places"`
 	PriceMarginPct *int    `json:"price_margin_pct"`
 	MinCondition   *string `json:"min_condition"`
+	AIAutoPitch    *bool   `json:"ai_auto_pitch"`
 }
 
 // AgentInfo は MemberProfile.agent（連携中のときだけ）。
@@ -176,19 +178,31 @@ const (
 	AgentActionDraft = "draft"
 )
 
+// agent_logs.actor（だれが動いたか）。
+const (
+	ActorMuse = "muse" // 本人の Muse（外部のエージェント）
+	ActorAI   = "ai"   // アプリの AI 営業担当
+)
+
 // AgentLog は agent_logs の1行（GET /me/agent-log の各要素）。
 type AgentLog struct {
 	Id        string    `json:"id"`
 	UserId    string    `json:"-"`
+	Actor     string    `json:"actor"` // muse / ai
 	Action    string    `json:"action"`
 	Summary   string    `json:"summary"`
 	TargetId  string    `json:"target_id"`
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// NewAgentLog はエージェントの行動1件。
+// NewAgentLog は Muse の行動1件。
 func NewAgentLog(userId, action, summary, targetId string, at time.Time) AgentLog {
-	return AgentLog{Id: NewID(), UserId: userId, Action: action, Summary: summary, TargetId: targetId, CreatedAt: stamp(at)}
+	return NewAgentLogBy(ActorMuse, userId, action, summary, targetId, at)
+}
+
+// NewAgentLogBy は actor（muse / ai）の行動1件。
+func NewAgentLogBy(actor, userId, action, summary, targetId string, at time.Time) AgentLog {
+	return AgentLog{Id: NewID(), UserId: userId, Actor: actor, Action: action, Summary: summary, TargetId: targetId, CreatedAt: stamp(at)}
 }
 
 // ---- 返信の下書き ----

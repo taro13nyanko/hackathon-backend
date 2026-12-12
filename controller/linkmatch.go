@@ -28,6 +28,9 @@ func (c *FeedController) registerLinkMatch(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /me/agent-settings", c.Auth.RequireMember(c.saveAgentSettings))
 	mux.HandleFunc("GET /me/agent-log", c.Auth.RequireMember(c.agentLog))
 	mux.HandleFunc("GET /me/matches", c.Auth.RequireMember(c.matches))
+	mux.HandleFunc("POST /feed/posts/{id}/ai-match", c.Auth.RequireMember(c.aiMatch))
+	mux.HandleFunc("POST /me/ai-pitch/run", c.Auth.RequireMember(c.aiPitchRun))
+	mux.HandleFunc("POST /feed/compose", c.Auth.RequireMember(c.compose))
 
 	mux.HandleFunc("GET /agent/conversations", c.requireAgent(c.agentConversations))
 	mux.HandleFunc("POST /agent/conversations/{id}/drafts", c.requireAgent(c.agentDraft))
@@ -192,4 +195,25 @@ func (c *FeedController) generateDraft(w http.ResponseWriter, r *http.Request, m
 		log.Printf("fail: generate draft, %v", err)
 		writeError(w, http.StatusBadGateway, "ai_failed")
 	}
+}
+
+// ---- AI 営業担当 ----
+
+func (c *FeedController) aiMatch(w http.ResponseWriter, r *http.Request, me model.Member) {
+	res, err := c.Usecase.AIMatch(r.Context(), me, r.PathValue("id"))
+	reply(w, http.StatusOK, res, err)
+}
+
+func (c *FeedController) aiPitchRun(w http.ResponseWriter, r *http.Request, me model.Member) {
+	res, err := c.Usecase.AIPitchRun(r.Context(), me)
+	reply(w, http.StatusOK, res, err)
+}
+
+func (c *FeedController) compose(w http.ResponseWriter, r *http.Request, me model.Member) {
+	var req model.ComposeReq
+	if !decode(w, r, &req) {
+		return
+	}
+	res, err := c.Usecase.Compose(r.Context(), me, req)
+	reply(w, http.StatusOK, res, err)
 }

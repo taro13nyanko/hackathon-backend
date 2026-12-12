@@ -80,6 +80,9 @@ func TestFeedDao(t *testing.T) {
 		if err := EnsureLinkMatch(db); err != nil {
 			t.Fatal(i, err)
 		}
+		if err := EnsureAIAgent(db); err != nil { // 1060・1061 を無視して2回目も通る
+			t.Fatal(i, err)
+		}
 	}
 	d := &FeedDao{DB: db}
 	u1 := model.Seller{Id: "U1000000000000000000000001", DisplayName: "太田"}
@@ -153,6 +156,36 @@ func TestFeedDao(t *testing.T) {
 	}
 	if m, _ := d.ListPitches(nil); len(m) != 0 {
 		t.Fatal("空")
+	}
+
+	// AI 営業担当：1投稿1回の印・via=ai の営業の数
+	if ok, err := d.ClaimAIMatch(want.Id, at); err != nil || !ok {
+		t.Fatal("1回目は印が付く", ok, err)
+	}
+	if ok, err := d.ClaimAIMatch(want.Id, at); err != nil || ok {
+		t.Fatal("2回目は付かない", ok, err)
+	}
+	if err := d.ReleaseAIMatch(want.Id); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := d.ClaimAIMatch(want.Id, at); err != nil || !ok {
+		t.Fatal("外したらまた付く", ok, err)
+	}
+	aiPitch := model.NewPitch(offer.Id, "AI の営業", u2, model.ItemCard{Id: "I2000000000000000000000002"}, model.ViaAI, at)
+	if err := d.InsertPitch(aiPitch); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := d.CountAIPitches(u2.Id, at.Add(-time.Hour)); err != nil || n != 1 {
+		t.Fatal("via=ai の営業", n, err)
+	}
+	if n, err := d.CountAIPitches(u1.Id, at.Add(-time.Hour)); err != nil || n != 0 {
+		t.Fatal("via=muse は数えない", n, err)
+	}
+	if n, err := d.CountAIPitches(u2.Id, at); err != nil || n != 0 {
+		t.Fatal("since より後だけ", n, err)
+	}
+	if _, err := db.Exec("DELETE FROM feed_pitches WHERE id = ?", aiPitch.Id); err != nil {
+		t.Fatal(err)
 	}
 
 	if s, err := d.FindMember(u1.Id); err != nil || s.DisplayName != "太田" {
@@ -323,7 +356,7 @@ func testLinkDao(t *testing.T, db *sql.DB, wantId, offerId, u1, u2 string, at ti
 		t.Fatal(found, err)
 	}
 	s := model.DefaultAgentSettings()
-	s.AllowPitch, s.DailyPitchMax, s.Places, s.MinCondition = false, 3, "駒場", model.ConditionLikeNew
+	s.AllowPitch, s.DailyPitchMax, s.Places, s.MinCondition, s.AIAutoPitch = false, 3, "駒場", model.ConditionLikeNew, true
 	s.UpdatedAt = &at
 	for i := 0; i < 2; i++ {
 		if err := l.SaveAgentSettings(u1, s); err != nil {
@@ -331,7 +364,7 @@ func testLinkDao(t *testing.T, db *sql.DB, wantId, offerId, u1, u2 string, at ti
 		}
 	}
 	if got, found, err := l.AgentSettings(u1); err != nil || !found || got.AllowPitch || !got.AllowPost || got.DailyPitchMax != 3 ||
-		got.Places != "駒場" || got.MinCondition != model.ConditionLikeNew || got.UpdatedAt == nil || !got.UpdatedAt.Equal(at) {
+		got.Places != "駒場" || got.MinCondition != model.ConditionLikeNew || !got.AIAutoPitch || got.UpdatedAt == nil || !got.UpdatedAt.Equal(at) {
 		t.Fatalf("%+v %v %v", got, found, err)
 	}
 	var logIds []string
@@ -342,8 +375,24 @@ func testLinkDao(t *testing.T, db *sql.DB, wantId, offerId, u1, u2 string, at ti
 			t.Fatal(err)
 		}
 	}
-	if logs, err := l.ListAgentLogs(u1, 2); err != nil || len(logs) != 2 || logs[0].Id != logIds[2] || logs[0].Action != model.AgentActionDraft || logs[1].TargetId != wantId {
+	if logs, err := l.ListAgentLogs(u1, 2); err != nil || len(logs) != 2 || logs[0].Id != logIds[2] || logs[0].Action != model.AgentActionDraft || logs[1].TargetId != wantId ||
+		logs[0].Actor != model.ActorMuse {
 		t.Fatalf("新しい順に limit 件: %+v %v", logs, err)
+	}
+	aiLog := model.NewAgentLogBy(model.ActorAI, u1, model.AgentActionPitch, "AI の営業", wantId, at.Add(time.Minute))
+	if err := l.InsertAgentLog(aiLog); err != nil {
+		t.Fatal(err)
+	}
+	if logs, err := l.ListAgentLogs(u1, 1); err != nil || len(logs) != 1 || logs[0].Id != aiLog.Id || logs[0].Actor != model.ActorAI {
+		t.Fatalf("actor=ai: %+v %v", logs, err)
+	}
+	// 列の既定値（AI 自動営業の列を足す前からある行・actor を書かない行）
+	if _, err := db.Exec("INSERT INTO agent_logs (id, user_id, action, summary, created_at) VALUES ('L0000000000000000000000001', ?, 'post', 'x', ?)", u1, at.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	var actor string
+	if err := db.QueryRow("SELECT actor FROM agent_logs WHERE id = 'L0000000000000000000000001'").Scan(&actor); err != nil || actor != model.ActorMuse {
+		t.Fatal("actor の既定は muse", actor, err)
 	}
 
 	// 返信の下書き

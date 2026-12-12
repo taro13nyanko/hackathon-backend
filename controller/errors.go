@@ -54,6 +54,11 @@ func writeErr(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "already_rated")
 	case errors.Is(err, model.ErrNotSold):
 		writeError(w, http.StatusConflict, "not_sold")
+	case errors.Is(err, model.ErrAIOff):
+		writeError(w, http.StatusConflict, "ai_off")
+	case errors.Is(err, usecase.ErrAIUnavailable):
+		log.Printf("fail: ai, %v", err)
+		writeError(w, http.StatusBadGateway, "ai_unavailable")
 	case errors.Is(err, model.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden")
 	default:
