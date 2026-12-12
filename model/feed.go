@@ -1,0 +1,171 @@
+package model
+
+import (
+	"errors"
+	"time"
+)
+
+// ---- 営業フィード（LinkedIn 風の新サービス、sql/011_feed.sql） ----
+//
+// 投稿は2種類：
+//   - want（欲しいもの）：「研究室用のモニターを探しています」のような投稿。商品は付けない。
+//   - offer（出品の紹介）：自分の出品中の商品を1つ付けて紹介する投稿。
+//
+// want の投稿には、ほかの人が自分の出品中の商品で「営業（pitch）」を付けられる。
+// 投稿・営業は、本人が画面から書く（via=human）か、本人の AI エージェント（Muse）が
+// 個人用トークンで API から書く（via=muse）。購入は必ず本人が画面で確定する（エージェントの API に購入は無い）。
+
+// 投稿の種類。
+const (
+	FeedWant  = "want"
+	FeedOffer = "offer"
+)
+
+// だれが書いたか。
+const (
+	ViaHuman = "human" // 本人が画面から
+	ViaMuse  = "muse"  // 本人の AI エージェントが API から
+)
+
+// ItemCard は投稿・営業に付ける商品の要約（一覧に出す分だけ）。
+type ItemCard struct {
+	Id            string `json:"id"`
+	Title         string `json:"title"`
+	Price         int    `json:"price"`
+	Status        string `json:"status"` // on_sale / sold
+	PhotoImageId  string `json:"photo_image_id"`
+	FigureImageId string `json:"figure_image_id"`
+	HasFigure     bool   `json:"has_figure"` // 3D 模型の設計図が保存済みか
+}
+
+// FeedPost は投稿1件。
+type FeedPost struct {
+	Id          string    `json:"id"`
+	Kind        string    `json:"kind"` // want / offer
+	Body        string    `json:"body"`
+	Author      Seller    `json:"author"`
+	Item        *ItemCard `json:"item"` // offer のときだけ（want は null）
+	Via         string    `json:"via"`  // human / muse
+	CreatedAt   time.Time `json:"created_at"`
+	PitchCount  int       `json:"pitch_count"`
+	Pitches     []Pitch   `json:"pitches"`       // 古い順。一覧では新しい3件まで、詳細では全部
+	PitchedByMe bool      `json:"pitched_by_me"` // ログイン中の本人がもう営業したか
+}
+
+// Pitch は want の投稿に付けた営業1件。
+type Pitch struct {
+	Id        string    `json:"id"`
+	PostId    string    `json:"post_id"`
+	Body      string    `json:"body"`
+	Author    Seller    `json:"author"`
+	Item      ItemCard  `json:"item"`
+	Via       string    `json:"via"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// NewFeedPost は新しい投稿（itemId は offer のときだけ。want は空）。
+func NewFeedPost(kind, body string, author Seller, item *ItemCard, via string, at time.Time) FeedPost {
+	return FeedPost{
+		Id:        NewID(),
+		Kind:      kind,
+		Body:      body,
+		Author:    author,
+		Item:      item,
+		Via:       via,
+		CreatedAt: stamp(at),
+		Pitches:   []Pitch{},
+	}
+}
+
+// NewPitch は新しい営業。
+func NewPitch(postId, body string, author Seller, item ItemCard, via string, at time.Time) Pitch {
+	return Pitch{
+		Id:        NewID(),
+		PostId:    postId,
+		Body:      body,
+		Author:    author,
+		Item:      item,
+		Via:       via,
+		CreatedAt: stamp(at),
+	}
+}
+
+// CardOf は商品から一覧用の要約を作る。
+func CardOf(it Item) ItemCard {
+	return ItemCard{
+		Id:            it.Id,
+		Title:         it.Title,
+		Price:         it.Price,
+		Status:        it.Status,
+		PhotoImageId:  it.PhotoImageId,
+		FigureImageId: it.FigureImageId,
+		HasFigure:     len(it.Figure) > 0 && string(it.Figure) != "null",
+	}
+}
+
+// FeedPostReq は POST /feed/posts・POST /agent/posts のリクエストボディ。
+type FeedPostReq struct {
+	Kind   string `json:"kind"`    // want / offer
+	Body   string `json:"body"`    // 1〜500文字
+	ItemId string `json:"item_id"` // offer のときだけ（自分の出品中の商品）
+}
+
+// PitchReq は POST /feed/posts/{id}/pitches・POST /agent/posts/{id}/pitches のリクエストボディ。
+type PitchReq struct {
+	ItemId string `json:"item_id"` // 自分の出品中の商品
+	Body   string `json:"body"`    // 1〜300文字
+}
+
+// FeedQuery は GET /feed の条件。
+type FeedQuery struct {
+	Before   string // この ID より古い投稿（次のページ。空なら最新から）
+	Limit    int
+	Kind     string // want / offer（空なら両方）
+	AuthorId string // この人の投稿だけ（空なら全員）
+}
+
+// MemberProfile は GET /members/{id}/profile（LinkedIn のプロフィール風の画面）。
+type MemberProfile struct {
+	Member        Seller     `json:"member"`
+	MuseConnected bool       `json:"muse_connected"`
+	Items         []ItemCard `json:"items"` // 出品中（非公開は除く、新しい順）
+	Wants         []FeedPost `json:"wants"` // 欲しいものの投稿（新しい順、20件まで）
+	SoldCount     int        `json:"sold_count"`
+	BoughtCount   int        `json:"bought_count"`
+}
+
+// AgentTokenStatus は GET /me/agent-token（トークンの値は返さない）。
+type AgentTokenStatus struct {
+	Connected  bool       `json:"connected"`
+	CreatedAt  *time.Time `json:"created_at"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+}
+
+// AgentTokenIssued は POST /me/agent-token（トークンの値はこの1回だけ返す）。
+type AgentTokenIssued struct {
+	Token     string    `json:"token"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// AgentContext は GET /agent/context。エージェントが「何を投稿し、どこに営業するか」を決めるための材料。
+type AgentContext struct {
+	Me        Seller      `json:"me"`
+	MyItems   []ItemCard  `json:"my_items"`   // 自分の出品中（営業に使える商品）
+	MyWants   []FeedPost  `json:"my_wants"`   // 自分の欲しいもの（付いた営業も含む）
+	OpenWants []FeedPost  `json:"open_wants"` // ほかの人の欲しいもの（新しい順。pitched_by_me で営業済みか分かる）
+	Limits    AgentLimits `json:"limits"`
+	Rules     []string    `json:"rules"` // エージェントが守ること（人が読める文）
+}
+
+// AgentLimits はエージェントの上限（API の 429 の目安）。
+type AgentLimits struct {
+	PostsPerDay   int `json:"posts_per_day"`
+	PitchesPerDay int `json:"pitches_per_day"`
+}
+
+// 営業フィードのエラー。
+var (
+	ErrPitchExists = errors.New("pitch exists") // 同じ投稿に同じ商品で2回営業した（→ 409）
+	ErrOwnPost     = errors.New("own post")     // 自分の投稿に営業した（→ 409）
+	ErrNotWant     = errors.New("not want")     // 欲しいもの以外の投稿に営業した（→ 409）
+)

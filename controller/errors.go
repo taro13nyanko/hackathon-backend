@@ -42,6 +42,12 @@ func writeErr(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusTooManyRequests, "image_quota")
 	case errors.Is(err, model.ErrFigureExists):
 		writeError(w, http.StatusConflict, "figure_exists")
+	case errors.Is(err, model.ErrPitchExists):
+		writeError(w, http.StatusConflict, "pitch_exists")
+	case errors.Is(err, model.ErrOwnPost):
+		writeError(w, http.StatusConflict, "own_post")
+	case errors.Is(err, model.ErrNotWant):
+		writeError(w, http.StatusConflict, "not_want")
 	case errors.Is(err, model.ErrForbidden):
 		writeError(w, http.StatusForbidden, "forbidden")
 	default:

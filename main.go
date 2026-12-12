@@ -130,6 +130,19 @@ func main() {
 		Auth:    authz,
 	}
 
+	// 営業フィード（LinkedIn 風の新サービス）と、AI エージェント（Muse）用の API。表が無ければ起動時に作る
+	if err := dao.EnsureFeed(db); err != nil {
+		log.Printf("fail: 営業フィードの表の準備, %v", err)
+	}
+	feedDao := &dao.FeedDao{DB: db}
+	feedCtrl := &controller.FeedController{
+		Usecase: &usecase.FeedUsecase{
+			Store: feedDao, Tokens: feedDao, Items: itemDao, Quota: &dao.AICallDao{DB: db},
+			Limit: usecase.NewLimiter(usecase.FeedHumanPerMinute, time.Minute),
+		},
+		Auth: authz,
+	}
+
 	mux := http.NewServeMux()
 	itemCtrl.Register(mux)     // GET/POST /items, GET /items/{id}
 	likeCtrl.Register(mux)     // PUT/DELETE /items/{id}/like, GET /me/likes
@@ -142,6 +155,7 @@ func main() {
 	figureCtrl.Register(mux)   // POST /figures, PUT /items/{id}/figure
 	imageCtrl.Register(mux)    // POST /images, GET /images/{id}
 	gardenCtrl.Register(mux)   // GET/PUT /me/garden
+	feedCtrl.Register(mux)     // GET /feed, POST /feed/posts…, /members/{id}/profile, /me/agent-token, /agent/…
 	dmCtrl.Register(mux)       // POST /items/{id}/conversations, GET /conversations, GET/POST /conversations/{id}/messages
 	// 動作確認用（DB まで届くか見る）。Cloud Run では z で終わるパス（/healthz）は予約されていて届かないので /health にする
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
