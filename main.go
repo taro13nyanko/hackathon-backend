@@ -42,7 +42,7 @@ func main() {
 	// 出品の確認（禁止物・不適切な画像・写真と説明の食い違い）。説明文と同じ軽いモデルで、出力の形（JSON Schema）を決めて判定させる
 	moderator := &usecase.GeminiModerator{Gen: moderationClient(projectID)}
 	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Limit: usecase.NewLimiter(10, time.Minute)}
-	imageCtrl := &controller.ImageController{Usecase: &usecase.ImageUsecase{Store: images, Limit: usecase.NewLimiter(10, time.Minute)}, Auth: authz}
+	imageCtrl := &controller.ImageController{Usecase: &usecase.ImageUsecase{Store: images, Avatars: images, Limit: usecase.NewLimiter(10, time.Minute)}, Auth: authz}
 	itemCtrl := &controller.ItemController{Usecase: items, Auth: authz}
 	meCtrl := &controller.MeController{Usecase: members, Auth: authz}
 	purchaseCtrl := &controller.PurchaseController{
@@ -195,7 +195,7 @@ func main() {
 	purchaseCtrl.Register(mux) // POST /items/{id}/purchase, GET /me/items, GET /me/purchases
 	descCtrl.Register(mux)     // POST /items/description
 	figureCtrl.Register(mux)   // POST /figures, PUT /items/{id}/figure
-	imageCtrl.Register(mux)    // POST /images, GET /images/{id}
+	imageCtrl.Register(mux)    // POST /images, GET /images/{id}, PUT /me/avatar, GET /members/{id}/avatar
 	gardenCtrl.Register(mux)   // GET/PUT /me/garden
 	feedCtrl.Register(mux)     // GET /feed, POST /feed/posts…, /members/{id}/…, /me/agent-…, /me/connections, /me/matches, /items/{id}/rating, /conversations/{id}/drafts…, /agent/…
 	dmCtrl.Register(mux)       // POST /items/{id}/conversations, GET /conversations, GET/POST /conversations/{id}/messages

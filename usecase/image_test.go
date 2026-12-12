@@ -118,3 +118,60 @@ func TestUploadImageLimits(t *testing.T) {
 		t.Fatalf("回数制限: %v", err)
 	}
 }
+
+type fakeAvatars struct{ m map[string]string }
+
+func (f *fakeAvatars) SetAvatar(userId, imageId string) error {
+	if f.m == nil {
+		f.m = map[string]string{}
+	}
+	if imageId == "" {
+		delete(f.m, userId)
+		return nil
+	}
+	f.m[userId] = imageId
+	return nil
+}
+func (f *fakeAvatars) AvatarImageId(userId string) (string, error) {
+	if id, ok := f.m[userId]; ok {
+		return id, nil
+	}
+	return "", model.ErrNotFound
+}
+
+func TestAvatar(t *testing.T) {
+	store := &fakeImageStore{}
+	av := &fakeAvatars{}
+	uc := &ImageUsecase{Store: store, Avatars: av}
+	me, other := model.Member{Id: "m1"}, model.Member{Id: "m2"}
+	mine, _ := uc.Upload(me, tinyPNG)
+	theirs, _ := uc.Upload(other, tinyPNG)
+
+	if _, err := uc.Avatar("m1"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("まだ無い → NotFound: %v", err)
+	}
+	if err := uc.SetAvatar(me, mine); err != nil {
+		t.Fatalf("自分の画像は使える: %v", err)
+	}
+	if img, err := uc.Avatar("m1"); err != nil || img.Id != mine {
+		t.Fatalf("設定した画像が返る: %+v %v", img, err)
+	}
+	if err := uc.SetAvatar(me, theirs); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("ほかの人の画像は使えない: %v", err)
+	}
+	if err := uc.SetAvatar(me, "NOPE"); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("無い画像は使えない: %v", err)
+	}
+	if img, _ := uc.Avatar("m1"); img.Id != mine {
+		t.Fatalf("失敗しても前のまま: %+v", img)
+	}
+	if err := uc.SetAvatar(me, ""); err != nil {
+		t.Fatalf("外せる: %v", err)
+	}
+	if _, err := uc.Avatar("m1"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("外したら NotFound: %v", err)
+	}
+	if _, err := (&ImageUsecase{Store: store}).Avatar("m1"); !errors.Is(err, model.ErrNotFound) {
+		t.Fatalf("Avatars が nil でも落ちない: %v", err)
+	}
+}

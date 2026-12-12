@@ -32,6 +32,8 @@ var LinkMatchColumns = []string{
 	"ALTER TABLE feed_posts ADD COLUMN budget INT NOT NULL DEFAULT 0",
 	"ALTER TABLE feed_posts ADD COLUMN tags VARCHAR(1000) NOT NULL DEFAULT '[]'",
 	"ALTER TABLE feed_pitches ADD COLUMN place VARCHAR(50) NOT NULL DEFAULT ''",
+	// アバター（sql/014_avatar.sql）。images の ID。NULL なら頭文字の丸
+	"ALTER TABLE users ADD COLUMN avatar_image_id CHAR(26) NULL",
 }
 
 // LinkMatchDDL は新しい表（sql/012_linkmatch.sql と同じ）。
