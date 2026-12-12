@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
@@ -23,6 +24,9 @@ var AIAgentColumns = []string{
 	"ALTER TABLE agent_logs ADD COLUMN actor VARCHAR(8) NOT NULL DEFAULT '" + model.ActorMuse + "'",
 	"ALTER TABLE feed_posts ADD COLUMN ai_matched_at DATETIME NULL",
 	"ALTER TABLE feed_pitches ADD INDEX idx_feed_pitches_author_via (author_id, via, created_at)",
+	// AI 営業担当は1投稿に1出品者1件まで。同時に走っても DB が止める（via=ai 以外の行は NULL なので数えない）
+	"ALTER TABLE feed_pitches ADD COLUMN ai_author_id CHAR(26) GENERATED ALWAYS AS (IF(via = '" + model.ViaAI + "', author_id, NULL)) STORED",
+	"ALTER TABLE feed_pitches ADD UNIQUE KEY uq_feed_pitches_post_ai_author (post_id, ai_author_id)",
 }
 
 func sqlBool(b bool) string {
@@ -35,7 +39,13 @@ func sqlBool(b bool) string {
 // EnsureAIAgent は AI 営業担当の列が無ければ足す（起動時に EnsureLinkMatch の後に呼ぶ）。何回流しても同じ結果。
 func EnsureAIAgent(db *sql.DB) error {
 	for _, q := range AIAgentColumns {
-		if _, err := db.Exec(q); err != nil && !isDuplicateColumn(err) && !isDuplicateKeyName(err) {
+		_, err := db.Exec(q)
+		if err != nil && isDuplicate(err) {
+			// 既に同じ出品者の via=ai の営業が2件ある投稿があると UNIQUE を足せない。起動は止めずにログだけ
+			log.Printf("warn: add ai agent unique key skipped (duplicate rows), %v", err)
+			continue
+		}
+		if err != nil && !isDuplicateColumn(err) && !isDuplicateKeyName(err) {
 			return fmt.Errorf("add ai agent column: %w", err)
 		}
 	}
@@ -77,4 +87,22 @@ func (d *FeedDao) CountAIPitches(userId string, since time.Time) (int, error) {
 		return 0, fmt.Errorf("count ai pitches: %w", err)
 	}
 	return n, nil
+}
+
+// ListAIPitchItems は AI 自動営業がオンの出品者の、出品中・公開中の商品（excludeSellerId 以外、新しい順に limit 件まで）。
+// 一覧の FindAll（新しい 100 件、売れた商品・見本も含む）を使うと、古い出品中の商品が候補に入らないので専用に引く。
+// agent_settings の行が無い人は usecase.AIAutoPitchDefault。
+func (d *FeedDao) ListAIPitchItems(excludeSellerId string, limit int) ([]model.Item, error) {
+	if limit <= 0 || limit > usecase.AIMatchItemsMax {
+		limit = usecase.AIMatchItemsMax
+	}
+	q := itemSelect + " LEFT JOIN agent_settings s ON s.user_id = i.seller_id" +
+		" WHERE " + itemPublic + " AND i.status = ? AND i.seller_id IS NOT NULL AND i.seller_id <> ?" +
+		" AND COALESCE(s.ai_auto_pitch, " + sqlBool(usecase.AIAutoPitchDefault) + ")" +
+		" ORDER BY i.created_at DESC, i.id DESC LIMIT ?"
+	items, err := (&ItemDao{DB: d.DB}).queryItems(q, "", model.ItemOnSale, excludeSellerId, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list ai pitch items: %w", err)
+	}
+	return items, nil
 }

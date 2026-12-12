@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -35,6 +36,9 @@ type stubAISales struct{}
 func (stubAISales) ClaimAIMatch(string, time.Time) (bool, error)  { return true, nil }
 func (stubAISales) ReleaseAIMatch(string) error                   { return nil }
 func (stubAISales) CountAIPitches(string, time.Time) (int, error) { return 2, nil }
+func (stubAISales) ListAIPitchItems(string, int) ([]model.Item, error) {
+	return []model.Item{}, nil
+}
 
 type failingGen struct{}
 
@@ -91,5 +95,71 @@ func TestAISalesAPI(t *testing.T) {
 	link.settings["m1"] = on
 	if rec := doAuth(mux, "POST", "/me/ai-pitch/run", "", "tok-u1"); rec.Code != 200 || !strings.Contains(rec.Body.String(), `{"pitches":[]}`) {
 		t.Fatal(rec.Code, rec.Body)
+	}
+}
+
+// itemsAISales は AI 自動営業がオンの商品が1つある AISalesStore。
+type itemsAISales struct{ stubAISales }
+
+func (itemsAISales) ListAIPitchItems(string, int) ([]model.Item, error) {
+	return []model.Item{{Id: "i1", Title: "モニター", Price: 100, Status: model.ItemOnSale, Seller: &model.Seller{Id: "m2"}, ModerationStatus: model.ModerationOK}}, nil
+}
+
+// ctxGen は呼ばれたときの context の状態を覚える。
+type ctxGen struct {
+	calls  int
+	ctxErr error
+}
+
+func (g *ctxGen) GenerateFromImages(ctx context.Context, _, _ string, _ []gemini.Image) (string, error) {
+	g.calls++
+	g.ctxErr = ctx.Err()
+	return `{"picks":[{"post_id":"x","item_id":"i1","body":"モニターはいかがですか","reason":"合う"}]}`, nil
+}
+
+// Muse の欲しいものは 201 を先に返し、AI 営業担当は裏で流す（接続が切れても止まらない）。
+func TestAgentWantRunsAIMatchAfterResponse(t *testing.T) {
+	var pending []func()
+	old := runAfterResponse
+	runAfterResponse = func(f func()) { pending = append(pending, f) }
+	defer func() { runAfterResponse = old }()
+
+	token := usecase.AgentTokenPrefix + strings.Repeat("x", 43)
+	on := model.DefaultAgentSettings()
+	on.AIAutoPitch = true
+	link := stubLink{settings: map[string]model.AgentSettings{"m2": on}}
+	gen := &ctxGen{}
+	c := &FeedController{
+		Usecase: &usecase.FeedUsecase{
+			Store:  stubFeedPosts{},
+			Tokens: &stubTokens{hash: usecase.HashAgentToken(token), who: model.Member{Id: "m1", DisplayName: "太田"}},
+			Items:  &memItemStoreForFeed{}, Link: link,
+			AISales: itemsAISales{}, SalesGen: gen,
+		},
+		Auth: &Auth{Verifier: fakeVerifier{}, Members: &usecase.MemberUsecase{Store: &memMemberStore{}}},
+	}
+	mux := http.NewServeMux()
+	c.Register(mux)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodPost, "/agent/posts", strings.NewReader(`{"kind":"want","body":"モニターが欲しい"}`)).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, req)
+	if w.Code != http.StatusCreated || gen.calls != 0 || len(pending) != 1 {
+		t.Fatalf("201 を先に返す: %d %s（Gemini %d 回、裏の処理 %d 件）", w.Code, w.Body, gen.calls, len(pending))
+	}
+	cancel() // エージェントが切断した
+	pending[0]()
+	if gen.calls != 1 || gen.ctxErr != nil {
+		t.Fatalf("切断の後も AI 営業担当は動く: calls=%d ctxErr=%v", gen.calls, gen.ctxErr)
+	}
+
+	// offer は呼ばない
+	pending = nil
+	req = httptest.NewRequest(http.MethodPost, "/agent/posts", strings.NewReader(`{"kind":"offer","body":"紹介"}`))
+	req.Header.Set("Authorization", "Bearer "+token)
+	mux.ServeHTTP(httptest.NewRecorder(), req)
+	if len(pending) != 0 {
+		t.Fatal("offer では AI 営業担当を呼ばない")
 	}
 }

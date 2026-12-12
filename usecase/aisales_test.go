@@ -16,6 +16,26 @@ import (
 type fakeAISales struct {
 	feed    *fakeFeedStore
 	claimed map[string]bool
+	uc      *FeedUsecase // ListAIPitchItems は uc.Items と出品者の設定から引く（dao と同じ条件）
+	limit   int          // ListAIPitchItems に渡された上限
+}
+
+func (f *fakeAISales) ListAIPitchItems(exclude string, limit int) ([]model.Item, error) {
+	f.limit = limit
+	out := []model.Item{}
+	for _, it := range f.uc.Items.(*fakeItemStore).items {
+		if it.Status != model.ItemOnSale || it.IsHidden() || it.Seller == nil || it.Seller.Id == exclude {
+			continue
+		}
+		if s, err := f.uc.agentSettings(it.Seller.Id); err != nil || !s.AIAutoPitch {
+			continue
+		}
+		out = append(out, it)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
 }
 
 func (f *fakeAISales) ClaimAIMatch(id string, _ time.Time) (bool, error) {
@@ -42,11 +62,15 @@ type fakeSalesGen struct {
 	err    error
 	calls  int
 	prompt string
+	during func() // Gemini が考えている間に起きること（同時の営業など）
 }
 
 func (g *fakeSalesGen) GenerateFromImages(_ context.Context, _, prompt string, _ []gemini.Image) (string, error) {
 	g.calls++
 	g.prompt = prompt
+	if g.during != nil {
+		g.during()
+	}
 	return g.out, g.err
 }
 
@@ -90,7 +114,7 @@ func newAIUC(now *time.Time) (*FeedUsecase, *fakeFeedStore, *fakeQuota, *fakeSal
 	link.settings["s4"] = on("")
 	link.settings["s5"] = on("")
 	gen := &fakeSalesGen{}
-	uc.AISales = &fakeAISales{feed: store, claimed: map[string]bool{}}
+	uc.AISales = &fakeAISales{feed: store, claimed: map[string]bool{}, uc: uc}
 	uc.SalesGen, uc.ComposeGen = gen, gen
 	return uc, store, q, gen
 }
@@ -371,5 +395,72 @@ func TestCompose(t *testing.T) {
 	gen.err = errors.New("boom")
 	if _, err := uc.Compose(context.Background(), feedMe, model.ComposeReq{Text: "x"}); !errors.Is(err, ErrAIUnavailable) {
 		t.Fatal(err)
+	}
+}
+
+func TestAIBodyClaimsOK(t *testing.T) {
+	it := model.Item{Title: "27インチ モニター", Description: "傷が少しあります。HDMI ケーブル付属", Price: 9000}
+	for body, ok := range map[string]bool{
+		"27インチのモニターはいかがですか。":    true,
+		"9,000円でお譲りできます。":       true,
+		"￥９０００で出品しています。":        true,
+		"0.9万円です。":              true,
+		"傷が少しありますが、ケーブル付属です。":   true,
+		"無料でお譲りします。":            false,
+		"8000円に値下げします。":         false,
+		"8,000円でいかがですか。":        false,
+		"1万円です。":                false,
+		"新品です。":                 false,
+		"この商品は壊れているのでおすすめしません。": false,
+		"送料はこちらで持ちます。":          false,
+	} {
+		if got := aiBodyClaimsOK(body, it); got != ok {
+			t.Errorf("aiBodyClaimsOK(%q) = %v（%v のはず）", body, got, ok)
+		}
+	}
+}
+
+// 1回の Gemini に複数の出品者の商品と欲しいものの本文が入るので、ある人の文が別の出品者の営業の本文を書き換えても、
+// その商品に無い約束・値段違い・悪口は Go で捨てる。
+func TestAIMatchDropsFalseClaims(t *testing.T) {
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	uc, store, q, gen := newAIUC(&now)
+	want, _ := uc.CreatePost(feedMe, model.FeedPostReq{Kind: model.FeedWant, Body: "モニターを探しています"}, model.ViaHuman)
+	gen.out = `{"picks":[` +
+		`{"post_id":"` + want.Id + `","item_id":"m1","body":"この商品は傷が多いのでおすすめしません。","reason":"x"},` +
+		`{"post_id":"` + want.Id + `","item_id":"m8","body":"無料でお譲りします。","reason":"x"},` +
+		`{"post_id":"` + want.Id + `","item_id":"m5","body":"モニター台、3,000円です。","reason":"x"}]}`
+	res, err := uc.AIMatch(context.Background(), feedMe, want.Id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Pitches) != 1 || res.Pitches[0].Item.Id != "m5" {
+		t.Fatalf("商品に無い悪口・無料の約束は捨てる: %+v", res.Pitches)
+	}
+	if len(q.calls["s5/"+AgentPitchKind]) != 0 {
+		t.Fatal("捨てた営業は出品者の回数を使わない", q.calls)
+	}
+	if f := uc.AISales.(*fakeAISales); f.limit != AIMatchItemsMax {
+		t.Fatal("候補は AI 自動営業がオンの出品中の商品を専用に引く", f.limit)
+	}
+	_ = store
+}
+
+// 候補を読んでから保存するまでに同じ出品者が営業していれば、回数を使わずに飛ばす。
+func TestAIMatchRaceDoesNotConsumeQuota(t *testing.T) {
+	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
+	uc, store, q, gen := newAIUC(&now)
+	want, _ := uc.CreatePost(feedMe, model.FeedPostReq{Kind: model.FeedWant, Body: "モニターを探しています"}, model.ViaHuman)
+	gen.out = picksJSON(want.Id, "m1", "m8")
+	gen.during = func() { // その間に一郎の Muse が m5 で、だれかが m8 で営業した
+		_ = store.InsertPitch(model.NewPitch(want.Id, "Muse", model.Seller{Id: "s1"}, model.ItemCard{Id: "m5"}, model.ViaMuse, now))
+		_ = store.InsertPitch(model.NewPitch(want.Id, "人", model.Seller{Id: "s5"}, model.ItemCard{Id: "m8"}, model.ViaHuman, now))
+	}
+	res, err := uc.AIMatch(context.Background(), feedMe, want.Id)
+	if err != nil || len(res.Pitches) != 0 {
+		t.Fatal(res, err)
+	}
+	if len(q.calls["s1/"+AgentPitchKind]) != 0 || len(q.calls["s5/"+AgentPitchKind]) != 0 {
+		t.Fatal("営業できなかった分は回数を使わない", q.calls)
 	}
 }

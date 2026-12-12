@@ -184,7 +184,16 @@ func TestFeedDao(t *testing.T) {
 	if n, err := d.CountAIPitches(u2.Id, at); err != nil || n != 0 {
 		t.Fatal("since より後だけ", n, err)
 	}
-	if _, err := db.Exec("DELETE FROM feed_pitches WHERE id = ?", aiPitch.Id); err != nil {
+	// 同じ出品者の via=ai は1投稿に1件まで（別の商品でも DB が止める）。via=muse は数えない
+	aiPitch2 := model.NewPitch(offer.Id, "AI の営業2", u2, model.ItemCard{Id: "I1000000000000000000000001"}, model.ViaAI, at)
+	if err := d.InsertPitch(aiPitch2); !errors.Is(err, model.ErrPitchExists) {
+		t.Fatal("同じ出品者の2件目の via=ai", err)
+	}
+	musePitch := model.NewPitch(offer.Id, "Muse の営業", u2, model.ItemCard{Id: "I1000000000000000000000001"}, model.ViaMuse, at)
+	if err := d.InsertPitch(musePitch); err != nil {
+		t.Fatal("via=muse は別", err)
+	}
+	if _, err := db.Exec("DELETE FROM feed_pitches WHERE id IN (?, ?)", aiPitch.Id, musePitch.Id); err != nil {
 		t.Fatal(err)
 	}
 
@@ -366,6 +375,14 @@ func testLinkDao(t *testing.T, db *sql.DB, wantId, offerId, u1, u2 string, at ti
 	if got, found, err := l.AgentSettings(u1); err != nil || !found || got.AllowPitch || !got.AllowPost || got.DailyPitchMax != 3 ||
 		got.Places != "駒場" || got.MinCondition != model.ConditionLikeNew || !got.AIAutoPitch || got.UpdatedAt == nil || !got.UpdatedAt.Equal(at) {
 		t.Fatalf("%+v %v %v", got, found, err)
+	}
+	// AI 自動営業がオンの出品者の、出品中・公開中の商品（売れた・非公開・本人は除く）
+	fd := &FeedDao{DB: db}
+	if its, err := fd.ListAIPitchItems(u2, 10); err != nil || len(its) != 1 || its[0].Id != "I1000000000000000000000001" || its[0].Seller == nil || its[0].Seller.Id != u1 {
+		t.Fatalf("ai items: %+v %v", its, err)
+	}
+	if its, err := fd.ListAIPitchItems(u1, 10); err != nil || len(its) != 0 {
+		t.Fatalf("本人の商品は除く: %+v %v", its, err)
 	}
 	var logIds []string
 	for i, a := range []string{model.AgentActionPost, model.AgentActionPitch, model.AgentActionDraft} {

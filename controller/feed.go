@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"hackathon-backend/model"
 	"hackathon-backend/usecase"
@@ -162,11 +163,23 @@ func (c *FeedController) writePost(w http.ResponseWriter, r *http.Request, me mo
 		writeErr(w, err)
 		return
 	}
-	if via == model.ViaMuse {
-		c.Usecase.AIMatchAfterAgentPost(r.Context(), me, p) // 欲しいものなら売り手側の AI 営業担当を呼ぶ（失敗はログだけ）
-	}
 	writeJSON(w, http.StatusCreated, p)
+	if via == model.ViaMuse && p.Kind == model.FeedWant {
+		// 欲しいものなら売り手側の AI 営業担当を呼ぶ。201 を返してから裏で流す（Gemini を待たせると、
+		// エージェントがタイムアウトして同じ投稿を作り直したり、切断で Gemini ごと止まって営業が消えたりする）。失敗はログだけ
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), aiMatchAfterPostTimeout)
+		runAfterResponse(func() {
+			defer cancel()
+			c.Usecase.AIMatchAfterAgentPost(ctx, me, p)
+		})
+	}
 }
+
+// aiMatchAfterPostTimeout は Muse の欲しいものの後に裏で流す AI 営業担当の上限（Gemini 15 秒＋DB）。
+const aiMatchAfterPostTimeout = 30 * time.Second
+
+// runAfterResponse は応答を返した後の処理を走らせる（テストでは同期にする）。
+var runAfterResponse = func(f func()) { go f() }
 
 func (c *FeedController) createPitch(w http.ResponseWriter, r *http.Request, me model.Member) {
 	c.writePitch(w, r, me, model.ViaHuman)

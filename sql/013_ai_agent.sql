@@ -13,3 +13,7 @@ ALTER TABLE feed_posts ADD COLUMN ai_matched_at DATETIME NULL;
 
 -- 「今日 AI が営業した数」を数えるための索引
 ALTER TABLE feed_pitches ADD INDEX idx_feed_pitches_author_via (author_id, via, created_at);
+
+-- AI 営業担当は1投稿に1出品者1件まで（同時に走っても DB が止める。via=ai 以外の行は NULL で数えない）
+ALTER TABLE feed_pitches ADD COLUMN ai_author_id CHAR(26) GENERATED ALWAYS AS (IF(via = 'ai', author_id, NULL)) STORED;
+ALTER TABLE feed_pitches ADD UNIQUE KEY uq_feed_pitches_post_ai_author (post_id, ai_author_id);
