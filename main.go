@@ -130,6 +130,61 @@ func main() {
 		Auth:    authz,
 	}
 
+	// 営業フィード（LinkedIn 風の新サービス）と、AI エージェント（Muse）用の API。表が無ければ起動時に作る
+	if err := dao.EnsureFeed(db); err != nil {
+		log.Printf("fail: 営業フィードの表の準備, %v", err)
+	}
+	// LinkMatch の追加（閲覧数・いいね・プロフィール・評価・つながり・Muse の権限スイッチと行動ログ・返信の下書き）。列と表は起動時に足す
+	if err := dao.EnsureLinkMatch(db); err != nil {
+		log.Printf("fail: LinkMatch の表の準備, %v", err)
+	}
+	// AI 営業担当（AI 自動営業のスイッチ・行動ログの actor・投稿の ai_matched_at）。列は起動時に足す
+	if err := dao.EnsureAIAgent(db); err != nil {
+		log.Printf("fail: AI 営業担当の列の準備, %v", err)
+	}
+	feedDao := &dao.FeedDao{DB: db}
+	linkDao := &dao.LinkDao{DB: db}
+	feedCtrl := &controller.FeedController{
+		Usecase: &usecase.FeedUsecase{
+			Store: feedDao, Tokens: feedDao, Items: itemDao, Quota: &dao.AICallDao{DB: db},
+			Limit:     usecase.NewLimiter(usecase.FeedHumanPerMinute, time.Minute),
+			Link:      linkDao,
+			LikeLimit: usecase.NewLimiter(usecase.PostLikePerMinute, time.Minute),
+			Social:    usecase.NewLimiter(usecase.SocialPerMinute, time.Minute),
+			// AI 営業担当：説明文と同じ軽いモデルで、出力の形（JSON Schema）を決めて呼ぶ
+			AISales: feedDao,
+			SalesGen: &gemini.Client{
+				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+				JSONSchema: usecase.AISalesSchema,
+			},
+			ComposeGen: &gemini.Client{
+				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+				JSONSchema: usecase.ComposeSchema,
+			},
+		},
+		// 返信の下書き：送るときは DM の送信（dmCtrl と同じ DMUsecase）を通す。「別案を生成」は説明文と同じ軽いモデル
+		Drafts: &usecase.DraftUsecase{
+			Store: linkDao, DM: dmCtrl.Usecase, Link: linkDao, Quota: &dao.AICallDao{DB: db},
+			Gen: &gemini.Client{
+				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+				JSONSchema: usecase.DraftSchema,
+			},
+			GenLimit: usecase.NewLimiter(usecase.DraftGenPerMinute, time.Minute),
+		},
+		Auth: authz,
+	}
+	if rc, ok := verifier.Revocation.(*auth.RevocationChecker); ok {
+		// エージェントのトークンには発行時刻の失効（validSince）は当てはめない（Google ログインでは validSince が作成時に入ることがあるため）。
+		// 削除・無効化だけを確かめる
+		feedCtrl.AccountCheck = func(ctx context.Context, uid string) error { return rc.Check(ctx, uid, time.Now().Unix()) }
+	}
+
 	mux := http.NewServeMux()
 	itemCtrl.Register(mux)     // GET/POST /items, GET /items/{id}
 	likeCtrl.Register(mux)     // PUT/DELETE /items/{id}/like, GET /me/likes
@@ -142,6 +197,7 @@ func main() {
 	figureCtrl.Register(mux)   // POST /figures, PUT /items/{id}/figure
 	imageCtrl.Register(mux)    // POST /images, GET /images/{id}
 	gardenCtrl.Register(mux)   // GET/PUT /me/garden
+	feedCtrl.Register(mux)     // GET /feed, POST /feed/posts…, /members/{id}/…, /me/agent-…, /me/connections, /me/matches, /items/{id}/rating, /conversations/{id}/drafts…, /agent/…
 	dmCtrl.Register(mux)       // POST /items/{id}/conversations, GET /conversations, GET/POST /conversations/{id}/messages
 	// 動作確認用（DB まで届くか見る）。Cloud Run では z で終わるパス（/healthz）は予約されていて届かないので /health にする
 	mux.HandleFunc("GET /health", func(w http.ResponseWriter, r *http.Request) {
