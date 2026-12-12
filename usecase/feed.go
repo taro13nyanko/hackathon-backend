@@ -101,6 +101,11 @@ type FeedUsecase struct {
 	Quota  CallQuota        // エージェントの回数（nil なら数えない）
 	Limit  *Limiter         // 画面からの回数（nil なら無し）
 	Now    func() time.Time // テストで時刻を固定するため
+
+	// LinkMatch の追加（linkmatch.go）。Link が nil なら閲覧数・いいねは 0、権限スイッチは既定値（テスト用）
+	Link      LinkStore
+	LikeLimit *Limiter // 投稿へのいいね（nil なら無し）
+	Social    *Limiter // つながり・プロフィール・権限スイッチの書き込み（nil なら無し）
 }
 
 func (uc *FeedUsecase) now() time.Time {
@@ -115,6 +120,10 @@ func (uc *FeedUsecase) now() time.Time {
 // Feed は投稿の一覧（新しい順）。各投稿に新しい方から3件の営業を付ける。viewer は pitched_by_me の計算に使う（nil なら false）。
 func (uc *FeedUsecase) Feed(viewer *model.Member, q model.FeedQuery) ([]model.FeedPost, error) {
 	if q.Kind != "" && q.Kind != model.FeedWant && q.Kind != model.FeedOffer {
+		return nil, ErrInvalidInput
+	}
+	q.Q = strings.TrimSpace(q.Q)
+	if utf8.RuneCountInString(q.Q) > FeedQueryMax {
 		return nil, ErrInvalidInput
 	}
 	if q.Limit <= 0 {
@@ -138,6 +147,12 @@ func (uc *FeedUsecase) Post(viewer *model.Member, id string) (model.FeedPost, er
 	p, err := uc.Store.FindPost(id)
 	if err != nil {
 		return model.FeedPost{}, err
+	}
+	// ログイン中で投稿者本人以外が開いたら閲覧数を+1（同じ人は同じ投稿に1日1回まで。重複は DB の主キーが止める）
+	if me := viewerId(viewer); me != "" && me != p.Author.Id && uc.Link != nil {
+		if err := uc.Link.RecordPostView(p.Id, me, dayOf(uc.now())); err != nil {
+			return model.FeedPost{}, err
+		}
 	}
 	out, err := uc.attachPitches([]model.FeedPost{p}, viewerId(viewer), 0)
 	if err != nil {
@@ -176,6 +191,9 @@ func (uc *FeedUsecase) attachPitches(posts []model.FeedPost, me string, keep int
 		}
 		posts[i].Pitches = ps
 	}
+	if err := uc.attachStats(posts, me); err != nil {
+		return nil, err
+	}
 	return posts, nil
 }
 
@@ -208,9 +226,16 @@ func (uc *FeedUsecase) Profile(viewer *model.Member, memberId string) (model.Mem
 	if err != nil {
 		return model.MemberProfile{}, err
 	}
-	return model.MemberProfile{
+	p := model.MemberProfile{
 		Member: m, MuseConnected: st.Connected, Items: items, Wants: wants, SoldCount: sold, BoughtCount: bought,
-	}, nil
+		ConnectionState: model.StateNone, RecentSold: []string{}, RecentBought: []string{},
+	}
+	if uc.Link != nil {
+		if err := uc.fillProfile(&p, viewer, memberId, st.Connected); err != nil {
+			return model.MemberProfile{}, err
+		}
+	}
+	return p, nil
 }
 
 // sellable は userId の出品中・公開中の商品（新しい順）。営業・出品の紹介に使える商品。
@@ -256,13 +281,18 @@ func (uc *FeedUsecase) AgentContext(me model.Member) (model.AgentContext, error)
 	if err != nil {
 		return model.AgentContext{}, err
 	}
+	s, err := uc.agentSettings(me.Id)
+	if err != nil {
+		return model.AgentContext{}, err
+	}
 	return model.AgentContext{
 		Me:        model.Seller{Id: me.Id, DisplayName: me.DisplayName},
 		MyItems:   items,
 		MyWants:   mine,
 		OpenWants: others,
-		Limits:    model.AgentLimits{PostsPerDay: AgentPostWindows[1].Max, PitchesPerDay: AgentPitchWindows[1].Max},
-		Rules:     agentRules,
+		Limits:    model.AgentLimits{PostsPerDay: AgentPostWindows[1].Max, PitchesPerDay: pitchDayMax(s)},
+		Rules:     agentRulesFor(s),
+		Settings:  s,
 	}, nil
 }
 
@@ -276,6 +306,14 @@ func (uc *FeedUsecase) CreatePost(me model.Member, req model.FeedPostReq, via st
 	body, ok := cleanBody(req.Body, FeedBodyMax)
 	if !ok {
 		return model.FeedPost{}, ErrInvalidInput
+	}
+	place, okPlace := cleanOptional(req.Place, PlaceMax)
+	tags, okTags := NormalizeTags(req.Tags)
+	if !okPlace || !okTags || req.Budget < 0 || req.Budget > BudgetMax {
+		return model.FeedPost{}, ErrInvalidInput
+	}
+	if err := uc.allowAgent(me, via, func(s model.AgentSettings) bool { return s.AllowPost }); err != nil {
+		return model.FeedPost{}, err
 	}
 	var card *model.ItemCard
 	switch req.Kind {
@@ -296,8 +334,16 @@ func (uc *FeedUsecase) CreatePost(me model.Member, req model.FeedPostReq, via st
 		return model.FeedPost{}, err
 	}
 	p := model.NewFeedPost(req.Kind, body, model.Seller{Id: me.Id, DisplayName: me.DisplayName}, card, via, uc.now())
+	p.Place, p.Budget, p.Tags = place, req.Budget, tags
 	if err := uc.Store.InsertPost(p); err != nil {
 		return model.FeedPost{}, err
+	}
+	if via == model.ViaMuse {
+		summary := "欲しいもの「" + cutRunes(body, 40) + "」を投稿"
+		if card != nil {
+			summary = "「" + card.Title + " " + yen(card.Price) + "」を紹介する投稿"
+		}
+		writeAgentLog(uc.Link, me.Id, model.AgentActionPost, summary, p.Id, p.CreatedAt)
 	}
 	return p, nil
 }
@@ -310,6 +356,21 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 	body, ok := cleanBody(req.Body, PitchBodyMax)
 	if !ok {
 		return model.Pitch{}, ErrInvalidInput
+	}
+	place, ok := cleanOptional(req.Place, PlaceMax)
+	if !ok {
+		return model.Pitch{}, ErrInvalidInput
+	}
+	var settings model.AgentSettings
+	if via == model.ViaMuse {
+		s, err := uc.agentSettings(me.Id)
+		if err != nil {
+			return model.Pitch{}, err
+		}
+		if !s.AllowPitch {
+			return model.Pitch{}, model.ErrAgentNotAllowed
+		}
+		settings = s
 	}
 	post, err := uc.Store.FindPost(postId)
 	if err != nil {
@@ -336,14 +397,44 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 			return model.Pitch{}, model.ErrPitchExists
 		}
 	}
-	if err := uc.take(me, via, AgentPitchKind, AgentPitchWindows); err != nil {
+	// 1日の上限は本人が決めた daily_pitch_max（30 まで）。DB（ai_calls）で数える
+	windows := AgentPitchWindows
+	if via == model.ViaMuse {
+		windows = []CallWindow{AgentPitchWindows[0], {Max: pitchDayMax(settings), Window: 24 * time.Hour}}
+	}
+	if err := uc.take(me, via, AgentPitchKind, windows); err != nil {
 		return model.Pitch{}, err
 	}
 	pt := model.NewPitch(postId, body, model.Seller{Id: me.Id, DisplayName: me.DisplayName}, card, via, uc.now())
+	pt.Place = place
 	if err := uc.Store.InsertPitch(pt); err != nil {
 		return model.Pitch{}, err
 	}
+	if via == model.ViaMuse {
+		summary := post.Author.DisplayName + "さんの投稿に「" + card.Title + " " + yen(card.Price) + "」を営業"
+		writeAgentLog(uc.Link, me.Id, model.AgentActionPitch, summary, postId, pt.CreatedAt)
+	}
 	return pt, nil
+}
+
+// allowAgent は、エージェント（via=muse）の書き込みを本人が許しているか確かめる（画面からは何もしない）。
+func (uc *FeedUsecase) allowAgent(me model.Member, via string, allowed func(model.AgentSettings) bool) error {
+	if via != model.ViaMuse {
+		return nil
+	}
+	s, err := uc.agentSettings(me.Id)
+	if err != nil {
+		return err
+	}
+	if !allowed(s) {
+		return model.ErrAgentNotAllowed
+	}
+	return nil
+}
+
+// pitchDayMax はエージェントの1日の営業の上限（min(30, daily_pitch_max)）。
+func pitchDayMax(s model.AgentSettings) int {
+	return min(AgentPitchDayCap, max(1, s.DailyPitchMax))
 }
 
 // ownSellable は me の出品中・公開中の商品 itemId。

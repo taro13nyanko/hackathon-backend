@@ -80,7 +80,8 @@ func cardScan(c *model.ItemCard) ([]any, func()) {
 }
 
 // postSelect は投稿＋書いた人＋（offer なら）商品。商品の列は LEFT JOIN なので NULL のことがある。
-const postSelect = "SELECT p.id, p.kind, p.body, p.via, p.created_at, u.id, u.display_name," +
+// place・budget・tags は sql/012_linkmatch.sql で足した列（EnsureLinkMatch が起動時に足す）。
+const postSelect = "SELECT p.id, p.kind, p.body, p.via, p.created_at, u.id, u.display_name, p.place, p.budget, p.tags," +
 	" i.id, i.title, i.price, i.status, i.photo_image_id, i.figure_image_id, (i.figure_json IS NOT NULL AND i.figure_json <> '')" +
 	" FROM feed_posts p JOIN users u ON u.id = p.author_id LEFT JOIN item i ON i.id = p.item_id"
 
@@ -92,10 +93,12 @@ func scanPost(s scanner) (model.FeedPost, error) {
 	var itemId, title, status, photo, figure sql.NullString
 	var price sql.NullInt64
 	var hasFigure sql.NullBool
-	if err := s.Scan(&p.Id, &p.Kind, &p.Body, &p.Via, &p.CreatedAt, &p.Author.Id, &p.Author.DisplayName,
+	var tags string
+	if err := s.Scan(&p.Id, &p.Kind, &p.Body, &p.Via, &p.CreatedAt, &p.Author.Id, &p.Author.DisplayName, &p.Place, &p.Budget, &tags,
 		&itemId, &title, &price, &status, &photo, &figure, &hasFigure); err != nil {
 		return model.FeedPost{}, err
 	}
+	p.Tags = decodeTags(tags)
 	if itemId.Valid {
 		p.Item = &model.ItemCard{
 			Id: itemId.String, Title: title.String, Price: int(price.Int64), Status: status.String,
@@ -112,8 +115,12 @@ func (d *FeedDao) InsertPost(p model.FeedPost) error {
 	if p.Item != nil {
 		itemId = p.Item.Id
 	}
-	_, err := d.DB.Exec("INSERT INTO feed_posts (id, author_id, kind, body, item_id, via, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		p.Id, p.Author.Id, p.Kind, p.Body, itemId, p.Via, p.CreatedAt)
+	tags, err := encodeTags(p.Tags)
+	if err != nil {
+		return err
+	}
+	_, err = d.DB.Exec("INSERT INTO feed_posts (id, author_id, kind, body, item_id, via, created_at, place, budget, tags) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		p.Id, p.Author.Id, p.Kind, p.Body, itemId, p.Via, p.CreatedAt, p.Place, p.Budget, tags)
 	if err != nil {
 		return fmt.Errorf("insert feed_post: %w", err)
 	}
@@ -122,8 +129,8 @@ func (d *FeedDao) InsertPost(p model.FeedPost) error {
 
 // InsertPitch は営業を保存する。同じ投稿に同じ商品が既にあれば model.ErrPitchExists。
 func (d *FeedDao) InsertPitch(pt model.Pitch) error {
-	_, err := d.DB.Exec("INSERT INTO feed_pitches (id, post_id, author_id, item_id, body, via, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-		pt.Id, pt.PostId, pt.Author.Id, pt.Item.Id, pt.Body, pt.Via, pt.CreatedAt)
+	_, err := d.DB.Exec("INSERT INTO feed_pitches (id, post_id, author_id, item_id, body, via, created_at, place) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		pt.Id, pt.PostId, pt.Author.Id, pt.Item.Id, pt.Body, pt.Via, pt.CreatedAt, pt.Place)
 	if isDuplicate(err) {
 		return model.ErrPitchExists
 	}
@@ -161,6 +168,11 @@ func (d *FeedDao) ListPosts(q model.FeedQuery) ([]model.FeedPost, error) {
 		where = append(where, "p.id < ?")
 		args = append(args, q.Before)
 	}
+	if q.Q != "" {
+		like := "%" + escapeLike(q.Q) + "%"
+		where = append(where, "(p.body LIKE ? OR p.tags LIKE ? OR p.place LIKE ?)")
+		args = append(args, like, like, like)
+	}
 	limit := q.Limit
 	if limit <= 0 {
 		limit = usecase.FeedDefaultLimit
@@ -192,7 +204,7 @@ func (d *FeedDao) ListPitches(postIds []string) (map[string][]model.Pitch, error
 	for i, id := range postIds {
 		args[i] = id
 	}
-	rows, err := d.DB.Query("SELECT pt.id, pt.post_id, pt.body, pt.via, pt.created_at, u.id, u.display_name, "+cardCols+
+	rows, err := d.DB.Query("SELECT pt.id, pt.post_id, pt.body, pt.via, pt.created_at, u.id, u.display_name, pt.place, "+cardCols+
 		" FROM feed_pitches pt JOIN users u ON u.id = pt.author_id JOIN item i ON i.id = pt.item_id"+
 		" WHERE pt.post_id IN (?"+strings.Repeat(", ?", len(postIds)-1)+")"+
 		" AND i.moderation_status IN ('"+model.ModerationOK+"', '"+model.ModerationReview+"')"+
@@ -204,7 +216,7 @@ func (d *FeedDao) ListPitches(postIds []string) (map[string][]model.Pitch, error
 	for rows.Next() {
 		var pt model.Pitch
 		dest, done := cardScan(&pt.Item)
-		if err := rows.Scan(append([]any{&pt.Id, &pt.PostId, &pt.Body, &pt.Via, &pt.CreatedAt, &pt.Author.Id, &pt.Author.DisplayName}, dest...)...); err != nil {
+		if err := rows.Scan(append([]any{&pt.Id, &pt.PostId, &pt.Body, &pt.Via, &pt.CreatedAt, &pt.Author.Id, &pt.Author.DisplayName, &pt.Place}, dest...)...); err != nil {
 			return nil, fmt.Errorf("scan feed_pitch: %w", err)
 		}
 		done()

@@ -17,11 +17,27 @@ import (
 //
 // 画面から（Firebase の ID トークン）：
 //
-//	GET    /feed                        投稿の一覧（ログイン不要）。?before=<投稿ID>&limit=&kind=want|offer&author=<users.id>
-//	GET    /feed/posts/{id}             投稿1件と営業の全部（ログイン不要）
-//	POST   /feed/posts                  投稿する {kind, body, item_id?} → 201
-//	POST   /feed/posts/{id}/pitches     営業する {item_id, body} → 201
-//	GET    /members/{id}/profile        プロフィール（ログイン不要）
+//	GET    /feed                        投稿の一覧（ログイン不要）。?before=<投稿ID>&limit=&kind=want|offer&author=<users.id>&q=<本文・タグ・受け渡し場所の部分一致>
+//	GET    /feed/posts/{id}             投稿1件と営業の全部（ログイン不要。ログイン中で投稿者以外なら閲覧数+1、1人1日1回）
+//	POST   /feed/posts                  投稿する {kind, body, item_id?, place?, budget?, tags?} → 201
+//	POST   /feed/posts/{id}/pitches     営業する {item_id, body, place?} → 201
+//	PUT    /feed/posts/{id}/like        いいね → {liked, like_count}（DELETE で外す。どちらも何回でも同じ結果）
+//	GET    /members/{id}/profile        プロフィール（ログイン不要。一言・閲覧数・営業の成約率・評価・つながり・Muse の設定つき）
+//	POST   /members/{id}/connect        つながる（相手から申請が来ていれば承認、無ければ申請）→ {state}。自分は 400
+//	DELETE /members/{id}/connect        申請の取り消し・断る・外す → {"state": "none"}
+//	PUT    /me/profile                  一言・自己紹介 {headline, bio} → 保存後の値
+//	GET    /me/connections              {connected, incoming, outgoing}
+//	GET    /me/connection-suggestions   つながりの候補（5人まで、reason つき）
+//	GET    /me/matches                  自分の欲しいものに合う出品（5件まで、ItemCard＋reason）
+//	GET    /me/agent-settings           Muse の権限スイッチ（行が無ければ既定値）
+//	PUT    /me/agent-settings           全項目を送る {allow_post, allow_pitch, allow_draft, daily_pitch_max, places, price_margin_pct, min_condition}
+//	GET    /me/agent-log                Muse の行動ログ（新しい順）。?limit=1〜50（既定20）
+//	POST   /items/{id}/rating           出品者を評価 {stars 1〜5, comment} → 201。買った人だけ（403）、売れていない 409 not_sold、2回目 409 already_rated
+//	GET    /items/{id}/rating           自分の評価 {rated, stars, comment}（買った本人だけ、ほかは 403）
+//	GET    /conversations/{id}/drafts   自分の開いている返信の下書き（新しい順）
+//	POST   /conversations/{id}/drafts/{draftId}/send  下書きを送る {body?}（DM の送信と同じ決まり）→ 201 Message
+//	DELETE /conversations/{id}/drafts/{draftId}       下書きを捨てる → {id, status: "discarded"}
+//	POST   /conversations/{id}/drafts/generate        直近のメッセージから Gemini で下書きを1つ作る → 201 Draft（1人1分5回）
 //	GET    /me/agent-token              Muse と連携しているか（値は返さない）
 //	POST   /me/agent-token              トークンを発行（値はこの1回だけ。前のトークンは無効になる）→ 201
 //	DELETE /me/agent-token              連携を切る
@@ -32,14 +48,20 @@ import (
 //	GET    /agent/feed                  GET /feed と同じ
 //	POST   /agent/posts                 投稿する（via=muse）
 //	POST   /agent/posts/{id}/pitches    営業する（via=muse）
+//	GET    /agent/conversations         自分のやりとり（新しい順20件、各最新20件のメッセージ・mine つき）
+//	POST   /agent/conversations/{id}/drafts  返信の下書きを置く {body} → 201（参加者でなければ 404）
 //
-// エージェントの API に購入・メッセージは無い（決めるのは本人）。
+// エージェントの書き込みは本人の権限スイッチ（/me/agent-settings）に従う（許していなければ 403 agent_not_allowed）。
+// 営業の1日の上限は min(30, daily_pitch_max)。成功したら行動ログ（/me/agent-log）に1行書く。
+// エージェントの API に購入・メッセージの送信は無い（決めるのは本人。下書きは本人が画面で送る）。
 type FeedController struct {
 	Usecase *usecase.FeedUsecase
 	Auth    *Auth
 	// AccountCheck は、トークンの持ち主の Firebase アカウントが削除・無効化されていないかを確かめる（nil なら確かめない。テスト用）。
 	// 画面の ID トークンと同じ確認（auth.RevocationChecker）を通し、アカウントを止めたらエージェントも止まるようにする
 	AccountCheck func(ctx context.Context, firebaseUID string) error
+	// Drafts は返信の下書き（controller/linkmatch.go）
+	Drafts *usecase.DraftUsecase
 }
 
 func (c *FeedController) Register(mux *http.ServeMux) {
@@ -58,6 +80,7 @@ func (c *FeedController) Register(mux *http.ServeMux) {
 	}))
 	mux.HandleFunc("POST /agent/posts", c.requireAgent(c.agentPost))
 	mux.HandleFunc("POST /agent/posts/{id}/pitches", c.requireAgent(c.agentPitch))
+	c.registerLinkMatch(mux)
 }
 
 // requireAgent は Authorization: Bearer muse_… を確かめ、持ち主を渡して h を呼ぶ。無い・違うなら 401。
@@ -99,7 +122,7 @@ func (c *FeedController) feed(w http.ResponseWriter, r *http.Request, me *model.
 		}
 		limit = n
 	}
-	posts, err := c.Usecase.Feed(me, model.FeedQuery{Before: q.Get("before"), Limit: limit, Kind: q.Get("kind"), AuthorId: q.Get("author")})
+	posts, err := c.Usecase.Feed(me, model.FeedQuery{Before: q.Get("before"), Limit: limit, Kind: q.Get("kind"), AuthorId: q.Get("author"), Q: q.Get("q")})
 	if err != nil {
 		writeErr(w, err)
 		return

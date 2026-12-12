@@ -50,7 +50,7 @@ func TestCleanupSectest(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	db.Exec("SET FOREIGN_KEY_CHECKS = 0")
-	for _, tbl := range []string{"feed_pitches", "feed_posts", "agent_tokens", "ai_calls", "conversation_reads", "likes", "garden_spots", "messages", "conversations", "purchases", "item", "images", "users", "user"} {
+	for _, tbl := range []string{"message_drafts", "agent_logs", "agent_settings", "connections", "ratings", "profile_views", "member_profiles", "feed_post_likes", "feed_post_views", "feed_pitches", "feed_posts", "agent_tokens", "ai_calls", "conversation_reads", "likes", "garden_spots", "messages", "conversations", "purchases", "item", "images", "users", "user"} {
 		if _, err := db.Exec("DROP TABLE IF EXISTS " + tbl); err != nil {
 			t.Fatal(err)
 		}
@@ -107,6 +107,31 @@ func TestCleanupSectest(t *testing.T) {
 		  ('PTT0000000000000000000001','FPR0000000000000000000001','` + test1 + `','ITT00000000000000000000001','x','muse',NOW()),
 		  ('PTR0000000000000000000001','FPT0000000000000000000001','` + real + `','ITR00000000000000000000001','x','human',NOW())`,
 		`INSERT INTO agent_tokens (user_id, token_hash, created_at) VALUES ('` + test1 + `','` + strings.Repeat("a", 64) + `',NOW()),('` + real + `','` + strings.Repeat("b", 64) + `',NOW())`,
+		// LinkMatch（sql/012）：テスト用の人がどの新しい表にも行を持つ。本物の人どうしの行（FPR への閲覧・いいねなど）は残る
+		`INSERT INTO users (id, firebase_uid, display_name, role, created_at) VALUES ('R0000000000000000000000002','f-real2','本物の人2','member',NOW())`,
+		`INSERT INTO feed_post_views (post_id, viewer_id, day) VALUES
+		  ('FPR0000000000000000000001','` + test1 + `','2026-12-12'),
+		  ('FPT0000000000000000000001','` + real + `','2026-12-12'),
+		  ('FPR0000000000000000000001','R0000000000000000000000002','2026-12-12')`,
+		`INSERT INTO feed_post_likes (post_id, user_id, created_at) VALUES
+		  ('FPR0000000000000000000001','` + test1 + `',NOW()),
+		  ('FPX0000000000000000000001','` + real + `',NOW()),
+		  ('FPR0000000000000000000001','R0000000000000000000000002',NOW())`,
+		`INSERT INTO member_profiles (user_id, headline, bio, updated_at) VALUES ('` + test1 + `','x','x',NOW()),('` + real + `','本物','',NOW())`,
+		`INSERT INTO profile_views (member_id, viewer_id, day) VALUES
+		  ('` + test1 + `','` + real + `','2026-12-12'),('` + real + `','` + test1 + `','2026-12-12'),('` + real + `','R0000000000000000000000002','2026-12-12')`,
+		`INSERT INTO ratings (item_id, rater_id, ratee_id, stars, comment, created_at) VALUES
+		  ('ITR00000000000000000000001','` + test1 + `','` + real + `',5,'',NOW()),
+		  ('ITT00000000000000000000001','` + real + `','` + test1 + `',1,'',NOW())`,
+		`INSERT INTO connections (requester_id, addressee_id, status, created_at) VALUES
+		  ('` + test1 + `','` + real + `','pending',NOW()),('` + real + `','R0000000000000000000000002','accepted',NOW())`,
+		`INSERT INTO agent_settings (user_id, updated_at) VALUES ('` + test1 + `',NOW()),('` + real + `',NOW())`,
+		`INSERT INTO agent_logs (id, user_id, action, summary, target_id, created_at) VALUES
+		  ('LGT0000000000000000000001','` + test1 + `','post','x','',NOW()),('LGR0000000000000000000001','` + real + `','post','x','',NOW())`,
+		`INSERT INTO message_drafts (id, conversation_id, user_id, body, via, status, created_at) VALUES
+		  ('DRT0000000000000000000001','C1000000000000000000000001','` + test1 + `','x','muse','open',NOW()),
+		  ('DRR0000000000000000000001','C1000000000000000000000001','` + real + `','x','gemini','open',NOW()),
+		  ('DRR0000000000000000000002','C2000000000000000000000002','` + real + `','x','muse','open',NOW())`,
 	}
 	for _, q := range seed {
 		if _, err := db.Exec(q); err != nil {
@@ -125,7 +150,7 @@ func TestCleanupSectest(t *testing.T) {
 	}
 	checks := map[string]int{
 		"SELECT COUNT(*) FROM users WHERE id = '" + test1 + "'":                                                                0,
-		"SELECT COUNT(*) FROM users WHERE id IN ('" + real + "','" + admin + "','" + test2 + "')":                              3, // 管理者は表示名に sectest があっても残す
+		"SELECT COUNT(*) FROM users WHERE id IN ('" + real + "','" + admin + "','" + test2 + "','R0000000000000000000000002')": 4, // 管理者は表示名に sectest があっても残す
 		"SELECT COUNT(*) FROM item WHERE id = 'ITR00000000000000000000001' AND status = 'on_sale' AND figure_image_id IS NULL": 1,
 		"SELECT COUNT(*) FROM item WHERE id IN ('ITT00000000000000000000001','ITX00000000000000000000001')":                    0,
 		"SELECT COUNT(*) FROM images":             1,
@@ -139,6 +164,15 @@ func TestCleanupSectest(t *testing.T) {
 		"SELECT COUNT(*) FROM feed_posts":         1,
 		"SELECT COUNT(*) FROM feed_pitches":       0,
 		"SELECT COUNT(*) FROM agent_tokens":       1,
+		"SELECT COUNT(*) FROM feed_post_views":    1, // 本物の人2 → 本物の投稿
+		"SELECT COUNT(*) FROM feed_post_likes":    1,
+		"SELECT COUNT(*) FROM member_profiles":    1,
+		"SELECT COUNT(*) FROM profile_views":      1,
+		"SELECT COUNT(*) FROM ratings":            0,
+		"SELECT COUNT(*) FROM connections":        1, // 本物の人どうし
+		"SELECT COUNT(*) FROM agent_settings":     1,
+		"SELECT COUNT(*) FROM agent_logs":         1,
+		"SELECT COUNT(*) FROM message_drafts":     0,
 		"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE '!_cleanup%' ESCAPE '!'": 0,
 	}
 	for q, want := range checks {

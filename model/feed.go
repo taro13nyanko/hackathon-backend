@@ -50,6 +50,12 @@ type FeedPost struct {
 	PitchCount  int       `json:"pitch_count"`
 	Pitches     []Pitch   `json:"pitches"`       // 古い順。一覧では新しい3件まで、詳細では全部
 	PitchedByMe bool      `json:"pitched_by_me"` // ログイン中の本人がもう営業したか
+	Place       string    `json:"place"`         // 受け渡し場所（空なら指定なし）
+	Budget      int       `json:"budget"`        // 予算の上限（円、0＝指定なし）
+	Tags        []string  `json:"tags"`          // タグ（# なし。無ければ []）
+	ViewCount   int       `json:"view_count"`    // 閲覧数（本人以外のログイン中の人、1人1日1回）
+	LikeCount   int       `json:"like_count"`
+	Liked       bool      `json:"liked"` // ログイン中の本人がいいね済みか
 }
 
 // Pitch は want の投稿に付けた営業1件。
@@ -61,6 +67,7 @@ type Pitch struct {
 	Item      ItemCard  `json:"item"`
 	Via       string    `json:"via"`
 	CreatedAt time.Time `json:"created_at"`
+	Place     string    `json:"place"` // 受け渡し場所（空なら指定なし）
 }
 
 // NewFeedPost は新しい投稿（itemId は offer のときだけ。want は空）。
@@ -74,6 +81,7 @@ func NewFeedPost(kind, body string, author Seller, item *ItemCard, via string, a
 		Via:       via,
 		CreatedAt: stamp(at),
 		Pitches:   []Pitch{},
+		Tags:      []string{},
 	}
 }
 
@@ -105,15 +113,19 @@ func CardOf(it Item) ItemCard {
 
 // FeedPostReq は POST /feed/posts・POST /agent/posts のリクエストボディ。
 type FeedPostReq struct {
-	Kind   string `json:"kind"`    // want / offer
-	Body   string `json:"body"`    // 1〜500文字
-	ItemId string `json:"item_id"` // offer のときだけ（自分の出品中の商品）
+	Kind   string   `json:"kind"`    // want / offer
+	Body   string   `json:"body"`    // 1〜500文字
+	ItemId string   `json:"item_id"` // offer のときだけ（自分の出品中の商品）
+	Place  string   `json:"place"`   // 受け渡し場所（0〜50文字）
+	Budget int      `json:"budget"`  // 予算の上限（円、0＝指定なし、0〜9,999,999）
+	Tags   []string `json:"tags"`    // 0〜5個、各1〜20文字。先頭の # は外し、重複は1つにする
 }
 
 // PitchReq は POST /feed/posts/{id}/pitches・POST /agent/posts/{id}/pitches のリクエストボディ。
 type PitchReq struct {
 	ItemId string `json:"item_id"` // 自分の出品中の商品
 	Body   string `json:"body"`    // 1〜300文字
+	Place  string `json:"place"`   // 受け渡し場所（0〜50文字）
 }
 
 // FeedQuery は GET /feed の条件。
@@ -122,6 +134,7 @@ type FeedQuery struct {
 	Limit    int
 	Kind     string // want / offer（空なら両方）
 	AuthorId string // この人の投稿だけ（空なら全員）
+	Q        string // 本文・タグ・受け渡し場所の部分一致（空なら指定なし）
 }
 
 // MemberProfile は GET /members/{id}/profile（LinkedIn のプロフィール風の画面）。
@@ -132,6 +145,21 @@ type MemberProfile struct {
 	Wants         []FeedPost `json:"wants"` // 欲しいものの投稿（新しい順、20件まで）
 	SoldCount     int        `json:"sold_count"`
 	BoughtCount   int        `json:"bought_count"`
+
+	// LinkMatch の追加（sql/012_linkmatch.sql）
+	Headline         string     `json:"headline"`
+	Bio              string     `json:"bio"`
+	ProfileViewsWeek int        `json:"profile_views_week"` // 直近7日の閲覧数
+	PitchCount       int        `json:"pitch_count"`        // 営業した数
+	MatchedCount     int        `json:"matched_count"`      // 営業した商品を、その投稿者が実際に買った数
+	MatchRate        *float64   `json:"match_rate"`         // matched_count / pitch_count（営業0件なら null）
+	RatingAvg        *float64   `json:"rating_avg"`         // 小数1桁（評価が無ければ null）
+	RatingCount      int        `json:"rating_count"`
+	ConnectionCount  int        `json:"connection_count"`
+	ConnectionState  string     `json:"connection_state"` // self / none / pending_out / pending_in / connected
+	RecentSold       []string   `json:"recent_sold"`      // 商品名、新しい順に5件まで
+	RecentBought     []string   `json:"recent_bought"`
+	Agent            *AgentInfo `json:"agent"` // 連携していなければ null
 }
 
 // AgentTokenStatus は GET /me/agent-token（トークンの値は返さない）。
@@ -149,12 +177,13 @@ type AgentTokenIssued struct {
 
 // AgentContext は GET /agent/context。エージェントが「何を投稿し、どこに営業するか」を決めるための材料。
 type AgentContext struct {
-	Me        Seller      `json:"me"`
-	MyItems   []ItemCard  `json:"my_items"`   // 自分の出品中（営業に使える商品）
-	MyWants   []FeedPost  `json:"my_wants"`   // 自分の欲しいもの（付いた営業も含む）
-	OpenWants []FeedPost  `json:"open_wants"` // ほかの人の欲しいもの（新しい順。pitched_by_me で営業済みか分かる）
-	Limits    AgentLimits `json:"limits"`
-	Rules     []string    `json:"rules"` // エージェントが守ること（人が読める文）
+	Me        Seller        `json:"me"`
+	MyItems   []ItemCard    `json:"my_items"`   // 自分の出品中（営業に使える商品）
+	MyWants   []FeedPost    `json:"my_wants"`   // 自分の欲しいもの（付いた営業も含む）
+	OpenWants []FeedPost    `json:"open_wants"` // ほかの人の欲しいもの（新しい順。pitched_by_me で営業済みか分かる）
+	Limits    AgentLimits   `json:"limits"`
+	Rules     []string      `json:"rules"`    // エージェントが守ること（人が読める文）
+	Settings  AgentSettings `json:"settings"` // 本人が決めた権限スイッチ（GET /me/agent-settings と同じ）
 }
 
 // AgentLimits はエージェントの上限（API の 429 の目安）。

@@ -124,6 +124,7 @@ func newFeedUC(now *time.Time) (*FeedUsecase, *fakeFeedStore, *fakeQuota) {
 		Store: store, Tokens: store, Items: feedItems(), Quota: q,
 		Limit: NewLimiter(FeedHumanPerMinute, time.Minute),
 		Now:   func() time.Time { return *now },
+		Link:  newFakeLink(),
 	}, store, q
 }
 
@@ -317,7 +318,7 @@ func TestAgentContextAndProfile(t *testing.T) {
 	if len(ctx.OpenWants) != 1 || ctx.OpenWants[0].Id != other.Id || !ctx.OpenWants[0].PitchedByMe || len(ctx.OpenWants[0].Pitches) != 1 {
 		t.Fatalf("ほかの人の欲しいもの（offer は入れない）: %+v", ctx.OpenWants)
 	}
-	if len(ctx.Rules) == 0 || ctx.Limits.PostsPerDay != 20 || ctx.Limits.PitchesPerDay != 30 || ctx.Me.Id != "me" {
+	if len(ctx.Rules) == 0 || ctx.Limits.PostsPerDay != 20 || ctx.Limits.PitchesPerDay != 10 || ctx.Settings.DailyPitchMax != 10 || ctx.Me.Id != "me" {
 		t.Fatalf("守ること・上限: %+v", ctx)
 	}
 
