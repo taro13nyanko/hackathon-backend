@@ -3,7 +3,7 @@
 -- 手で流す場合は Cloud SQL Studio で実行する（列がもうあれば 1060 で止まるので、その行は飛ばす）。
 
 -- AI 自動営業のオン／オフ（既定は usecase.AIAutoPitchDefault。行が無い人は Go の既定値を使う）
-ALTER TABLE agent_settings ADD COLUMN ai_auto_pitch BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE agent_settings ADD COLUMN ai_auto_pitch BOOLEAN NOT NULL DEFAULT TRUE;
 
 -- 行動ログのだれが動いたか（muse / ai）
 ALTER TABLE agent_logs ADD COLUMN actor VARCHAR(8) NOT NULL DEFAULT 'muse';

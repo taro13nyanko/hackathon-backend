@@ -402,6 +402,10 @@ func TestCompose(t *testing.T) {
 }
 
 func TestAIBodyClaimsOK(t *testing.T) {
+	big := model.Item{Title: "机", Price: 15000}
+	if !aiBodyClaimsOK("1万5千円です。", big, 0) || aiBodyClaimsOK("1万4千円です。", big, 0) {
+		t.Error("「1万5千円」は 15000 と読む")
+	}
 	it := model.Item{Title: "27インチ モニター", Description: "傷が少しあります。HDMI ケーブル付属", Price: 9000}
 	for body, ok := range map[string]bool{
 		"27インチのモニターはいかがですか。":    true,
@@ -412,12 +416,14 @@ func TestAIBodyClaimsOK(t *testing.T) {
 		"無料でお譲りします。":            false,
 		"8000円に値下げします。":         false,
 		"8,000円でいかがですか。":        false,
-		"1万円です。":                false,
+		"1万円です。":                true, // 欲しいものの予算（10000）はそのまま書いてよい
+		"ご予算1万円以内の9,000円です。":   true,
+		"2万円です。":                false,
 		"新品です。":                 false,
 		"この商品は壊れているのでおすすめしません。": false,
 		"送料はこちらで持ちます。":          false,
 	} {
-		if got := aiBodyClaimsOK(body, it); got != ok {
+		if got := aiBodyClaimsOK(body, it, 10000); got != ok {
 			t.Errorf("aiBodyClaimsOK(%q) = %v（%v のはず）", body, got, ok)
 		}
 	}

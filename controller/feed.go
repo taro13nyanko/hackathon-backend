@@ -170,6 +170,11 @@ func (c *FeedController) writePost(w http.ResponseWriter, r *http.Request, me mo
 		ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), aiMatchAfterPostTimeout)
 		runAfterResponse(func() {
 			defer cancel()
+			defer func() { // 応答の外の goroutine は net/http が panic を拾わないので、ここで拾う（インスタンスごと落とさない）
+				if v := recover(); v != nil {
+					log.Printf("fail: ai match after agent post, panic: %v", v)
+				}
+			}()
 			c.Usecase.AIMatchAfterAgentPost(ctx, me, p)
 		})
 	}
