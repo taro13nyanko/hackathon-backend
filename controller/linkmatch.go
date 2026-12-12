@@ -30,6 +30,7 @@ func (c *FeedController) registerLinkMatch(mux *http.ServeMux) {
 	mux.HandleFunc("GET /me/matches", c.Auth.RequireMember(c.matches))
 	mux.HandleFunc("POST /feed/posts/{id}/ai-match", c.Auth.RequireMember(c.aiMatch))
 	mux.HandleFunc("POST /me/ai-pitch/run", c.Auth.RequireMember(c.aiPitchRun))
+	mux.HandleFunc("GET /me/pitches", c.Auth.RequireMember(c.myPitches))    // 自分が送った営業（誰に・何を）
 	mux.HandleFunc("GET /me/pitch-picks", c.Auth.RequireMember(c.pitchPicks)) // AI のおすすめ営業（自分の欲しいものに届いた営業から最大3件）
 	mux.HandleFunc("POST /feed/compose", c.Auth.RequireMember(c.compose))
 
@@ -207,6 +208,11 @@ func (c *FeedController) aiMatch(w http.ResponseWriter, r *http.Request, me mode
 
 func (c *FeedController) aiPitchRun(w http.ResponseWriter, r *http.Request, me model.Member) {
 	res, err := c.Usecase.AIPitchRun(r.Context(), me)
+	reply(w, http.StatusOK, res, err)
+}
+
+func (c *FeedController) myPitches(w http.ResponseWriter, r *http.Request, me model.Member) {
+	res, err := c.Usecase.MyPitches(me)
 	reply(w, http.StatusOK, res, err)
 }
 

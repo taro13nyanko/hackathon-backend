@@ -309,3 +309,31 @@ func (d *FeedDao) MemberByTokenHash(hash string, at time.Time) (model.Member, er
 	}
 	return m, nil
 }
+
+// ListSentPitches は userId が送った営業（新しい順、最大 limit 件）。相手・欲しいもの・やりとりの ID 付き。
+// 自分の営業なので、商品が非公開になっていても出す（何をしたかの記録）。
+func (d *FeedDao) ListSentPitches(userId string, limit int) ([]model.SentPitch, error) {
+	rows, err := d.DB.Query("SELECT pt.id, pt.post_id, pt.body, pt.via, pt.created_at, pt.place, "+cardCols+
+		", p.body, p.budget, tu.id, tu.display_name, COALESCE(c.id, '')"+
+		" FROM feed_pitches pt JOIN item i ON i.id = pt.item_id JOIN feed_posts p ON p.id = pt.post_id JOIN users tu ON tu.id = p.author_id"+
+		" LEFT JOIN conversations c ON c.item_id = pt.item_id AND c.buyer_id = p.author_id"+
+		" WHERE pt.author_id = ? ORDER BY pt.id DESC LIMIT ?", userId, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list sent pitches: %w", err)
+	}
+	defer rows.Close()
+	out := []model.SentPitch{}
+	for rows.Next() {
+		var s model.SentPitch
+		dest, done := cardScan(&s.Pitch.Item)
+		args := append([]any{&s.Pitch.Id, &s.Pitch.PostId, &s.Pitch.Body, &s.Pitch.Via, &s.Pitch.CreatedAt, &s.Pitch.Place}, dest...)
+		args = append(args, &s.Want, &s.Budget, &s.To.Id, &s.To.DisplayName, &s.ConversationId)
+		if err := rows.Scan(args...); err != nil {
+			return nil, fmt.Errorf("scan sent pitch: %w", err)
+		}
+		done()
+		s.Pitch.Author.Id = userId
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}

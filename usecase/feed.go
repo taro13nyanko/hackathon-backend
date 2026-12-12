@@ -96,6 +96,7 @@ type AgentTokenStore interface {
 
 type FeedUsecase struct {
 	Store  FeedStore
+	Sent   SentPitchStore // 自分の営業の一覧（mypitches.go）。nil なら空
 	Tokens AgentTokenStore
 	Items  ItemStore
 	Quota  CallQuota        // エージェントの回数（nil なら数えない）

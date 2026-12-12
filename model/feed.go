@@ -238,3 +238,17 @@ type PitchPicksRes struct {
 	Picks []PitchPick `json:"picks"`
 	ByAI  bool        `json:"by_ai"` // Gemini が選んだか（false なら決まった規則で並べた）
 }
+
+// SentPitch は自分が送った営業1件（GET /me/pitches）。誰の・どの欲しいものに・どの商品で営業したか。
+type SentPitch struct {
+	Pitch          Pitch  `json:"pitch"`
+	To             Seller `json:"to"`              // 営業した相手（欲しいものを投稿した人）
+	Want           string `json:"want"`            // 相手の欲しいものの本文
+	Budget         int    `json:"budget"`          // 相手の予算（0＝指定なし）
+	ConversationId string `json:"conversation_id"` // その営業が届いたやりとり（無ければ空）
+}
+
+// SentPitchesRes は GET /me/pitches。新しい順。
+type SentPitchesRes struct {
+	Pitches []SentPitch `json:"pitches"`
+}
