@@ -169,6 +169,13 @@ func main() {
 			LikeLimit: usecase.NewLimiter(usecase.PostLikePerMinute, time.Minute),
 			Social:    usecase.NewLimiter(usecase.SocialPerMinute, time.Minute),
 			// AI 営業担当：説明文と同じ軽いモデルで、出力の形（JSON Schema）を決めて呼ぶ
+			// 投稿・営業の文の確認：明らかに不適切な文は保存しない（textmod.go）
+			TextMod: &usecase.GeminiTextModerator{Gen: &gemini.Client{
+				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+				JSONSchema: usecase.TextModerationSchema,
+			}},
 			AISales: feedDao,
 			SalesGen: &gemini.Client{
 				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
