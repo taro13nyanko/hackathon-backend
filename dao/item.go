@@ -8,21 +8,24 @@ import (
 	"strings"
 
 	"hackathon-backend/model"
+	"hackathon-backend/usecase"
 )
 
 type ItemDao struct {
 	DB *sql.DB
 }
 
+var _ usecase.ItemPhotoStore = (*ItemDao)(nil)
+
 // itemCols は商品の列（別名 i）。itemCols を SELECT したら、itemScan で受ける。
 // 確認の理由（moderation_reason）はここに入れない：やりとり・購入履歴など、ほかの人に見せる所へ漏れないように、
 // 理由を出してよい一覧・詳細（itemSelect）だけで読む。
-const itemCols = "i.id, i.title, i.description, i.price, i.status, i.created_at, i.photo_image_id, i.figure_image_id, i.figure_caption, i.figure_json, i.moderation_status, i.tags"
+const itemCols = "i.id, i.title, i.description, i.price, i.status, i.created_at, i.photo_image_id, i.figure_image_id, i.figure_caption, i.figure_json, i.moderation_status, i.tags, i.photo_ai"
 
 // itemScan は itemCols を受ける Scan 先と、受けた後に NULL を空文字にする関数を返す。
 func itemScan(it *model.Item) ([]any, func()) {
 	var photo, figure, figureJSON, tags sql.NullString
-	dest := []any{&it.Id, &it.Title, &it.Description, &it.Price, &it.Status, &it.CreatedAt, &photo, &figure, &it.FigureCaption, &figureJSON, &it.ModerationStatus, &tags}
+	dest := []any{&it.Id, &it.Title, &it.Description, &it.Price, &it.Status, &it.CreatedAt, &photo, &figure, &it.FigureCaption, &figureJSON, &it.ModerationStatus, &tags, &it.PhotoAI}
 	return dest, func() {
 		it.PhotoImageId, it.FigureImageId = photo.String, figure.String
 		it.Tags = []string{}
@@ -175,8 +178,8 @@ func (d *ItemDao) Insert(it model.Item) error {
 		return fmt.Errorf("db.Begin: %w", err)
 	}
 	_, err = tx.Exec(
-		"INSERT INTO item (id, title, description, price, status, moderation_status, moderation_reason, seller_id, photo_image_id, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-		it.Id, it.Title, it.Description, it.Price, it.Status, it.ModerationStatus, it.ModerationReason, it.Seller.Id, nullIfEmpty(it.PhotoImageId), itemTagsJSON(it.Tags), it.CreatedAt,
+		"INSERT INTO item (id, title, description, price, status, moderation_status, moderation_reason, seller_id, photo_image_id, photo_ai, tags, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		it.Id, it.Title, it.Description, it.Price, it.Status, it.ModerationStatus, it.ModerationReason, it.Seller.Id, nullIfEmpty(it.PhotoImageId), it.PhotoAI, itemTagsJSON(it.Tags), it.CreatedAt,
 	)
 	if err != nil {
 		if rbErr := tx.Rollback(); rbErr != nil {
@@ -245,4 +248,31 @@ func itemTagsJSON(tags []string) any {
 		return nil
 	}
 	return s
+}
+
+// PhotoMissingMax は写真の無い商品を一度に探す上限。
+const PhotoMissingMax = 100
+
+// FindWithoutPhoto は写真の無い商品を新しい順に limit 件まで返す（hidden は除く。AI に写真を描かせる管理者の操作用）。
+// 見本データ（出品者なし）は Seller が nil。
+func (d *ItemDao) FindWithoutPhoto(limit int) ([]model.Item, error) {
+	if limit <= 0 || limit > PhotoMissingMax {
+		limit = PhotoMissingMax
+	}
+	return d.queryItems(itemSelect+" WHERE i.photo_image_id IS NULL AND i.moderation_status <> '"+model.ModerationHidden+"'"+
+		" ORDER BY i.created_at DESC, i.id DESC LIMIT ?", "", limit)
+}
+
+// SetAIPhoto はまだ写真が無いときだけ、AI が描いた写真を付ける（photo_ai = 1）。
+// 付けなかった（商品が無い・もう写真がある）ときは false（出品者の写真を上書きしない）。
+func (d *ItemDao) SetAIPhoto(itemId, imageId string) (bool, error) {
+	res, err := d.DB.Exec("UPDATE item SET photo_image_id = ?, photo_ai = 1 WHERE id = ? AND photo_image_id IS NULL", imageId, itemId)
+	if err != nil {
+		return false, fmt.Errorf("db.Exec: %w", err)
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return false, fmt.Errorf("RowsAffected: %w", err)
+	}
+	return n == 1, nil
 }

@@ -70,19 +70,21 @@ func EnsureFeed(db *sql.DB) error {
 }
 
 // cardCols は商品の要約（別名 i）。設計図（figure_json）は大きいので、あるかどうかだけ読む。
-const cardCols = "i.id, i.title, i.price, i.status, i.photo_image_id, i.figure_image_id, (i.figure_json IS NOT NULL AND i.figure_json <> '')"
+// photo_ai は AI が描いた写真か（sql/016_item_photo_ai.sql。EnsureLinkMatch が起動時に足す）。
+const cardCols = "i.id, i.title, i.price, i.status, i.photo_image_id, i.figure_image_id, (i.figure_json IS NOT NULL AND i.figure_json <> ''), i.photo_ai"
 
 func cardScan(c *model.ItemCard) ([]any, func()) {
 	var photo, figure sql.NullString
-	return []any{&c.Id, &c.Title, &c.Price, &c.Status, &photo, &figure, &c.HasFigure}, func() {
-		c.PhotoImageId, c.FigureImageId = photo.String, figure.String
+	var photoAI sql.NullBool
+	return []any{&c.Id, &c.Title, &c.Price, &c.Status, &photo, &figure, &c.HasFigure, &photoAI}, func() {
+		c.PhotoImageId, c.FigureImageId, c.PhotoAI = photo.String, figure.String, photoAI.Bool
 	}
 }
 
 // postSelect は投稿＋書いた人＋（offer なら）商品。商品の列は LEFT JOIN なので NULL のことがある。
 // place・budget・tags は sql/012_linkmatch.sql で足した列（EnsureLinkMatch が起動時に足す）。
 const postSelect = "SELECT p.id, p.kind, p.body, p.via, p.created_at, u.id, u.display_name, p.place, p.budget, p.tags," +
-	" i.id, i.title, i.price, i.status, i.photo_image_id, i.figure_image_id, (i.figure_json IS NOT NULL AND i.figure_json <> '')" +
+	" i.id, i.title, i.price, i.status, i.photo_image_id, i.figure_image_id, (i.figure_json IS NOT NULL AND i.figure_json <> ''), i.photo_ai" +
 	" FROM feed_posts p JOIN users u ON u.id = p.author_id LEFT JOIN item i ON i.id = p.item_id"
 
 // postVisible は一覧・詳細に出す投稿（offer の商品が非公開なら出さない）。
@@ -92,17 +94,17 @@ func scanPost(s scanner) (model.FeedPost, error) {
 	var p model.FeedPost
 	var itemId, title, status, photo, figure sql.NullString
 	var price sql.NullInt64
-	var hasFigure sql.NullBool
+	var hasFigure, photoAI sql.NullBool
 	var tags string
 	if err := s.Scan(&p.Id, &p.Kind, &p.Body, &p.Via, &p.CreatedAt, &p.Author.Id, &p.Author.DisplayName, &p.Place, &p.Budget, &tags,
-		&itemId, &title, &price, &status, &photo, &figure, &hasFigure); err != nil {
+		&itemId, &title, &price, &status, &photo, &figure, &hasFigure, &photoAI); err != nil {
 		return model.FeedPost{}, err
 	}
 	p.Tags = decodeTags(tags)
 	if itemId.Valid {
 		p.Item = &model.ItemCard{
 			Id: itemId.String, Title: title.String, Price: int(price.Int64), Status: status.String,
-			PhotoImageId: photo.String, FigureImageId: figure.String, HasFigure: hasFigure.Bool,
+			PhotoImageId: photo.String, PhotoAI: photoAI.Bool, FigureImageId: figure.String, HasFigure: hasFigure.Bool,
 		}
 	}
 	p.Pitches = []model.Pitch{}

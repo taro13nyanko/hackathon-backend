@@ -36,6 +36,8 @@ var LinkMatchColumns = []string{
 	"ALTER TABLE users ADD COLUMN avatar_image_id CHAR(26) NULL",
 	// 出品のタグ（sql/015_item_tags.sql）。AI がメルカリのカテゴリから選ぶ。JSON の配列、無ければ NULL
 	"ALTER TABLE item ADD COLUMN tags VARCHAR(1000) NULL",
+	// 写真を AI が描いたか（sql/016_item_photo_ai.sql）。1 なら画面で「AI 生成」と出す
+	"ALTER TABLE item ADD COLUMN photo_ai TINYINT(1) NOT NULL DEFAULT 0",
 }
 
 // LinkMatchDDL は新しい表（sql/012_linkmatch.sql と同じ）。

@@ -35,6 +35,7 @@ type ItemCard struct {
 	Price         int    `json:"price"`
 	Status        string `json:"status"` // on_sale / sold
 	PhotoImageId  string `json:"photo_image_id"`
+	PhotoAI       bool   `json:"photo_ai"` // 写真を AI が描いたか
 	FigureImageId string `json:"figure_image_id"`
 	HasFigure     bool   `json:"has_figure"` // 3D 模型の設計図が保存済みか
 }
@@ -107,6 +108,7 @@ func CardOf(it Item) ItemCard {
 		Price:         it.Price,
 		Status:        it.Status,
 		PhotoImageId:  it.PhotoImageId,
+		PhotoAI:       it.PhotoAI,
 		FigureImageId: it.FigureImageId,
 		HasFigure:     len(it.Figure) > 0 && string(it.Figure) != "null",
 	}

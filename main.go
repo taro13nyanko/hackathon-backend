@@ -41,7 +41,9 @@ func main() {
 	// 回数制限（1人あたり。サーバー1台のメモリ内で数える）。画像は合計枚数も DB で数える（usecase/image.go）
 	// 出品の確認（禁止物・不適切な画像・写真と説明の食い違い）。説明文と同じ軽いモデルで、出力の形（JSON Schema）を決めて判定させる
 	moderator := &usecase.GeminiModerator{Gen: moderationClient(projectID)}
-	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Tagger: &usecase.GeminiTagger{Gen: tagClient(projectID)}, Limit: usecase.NewLimiter(10, time.Minute)}
+	// 写真の無い出品には AI が写真を描く（出品と、管理者の generate-photos で同じ Client を使う。成功したモデルを覚えるため）
+	photoGen := photoClient(projectID)
+	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Tagger: &usecase.GeminiTagger{Gen: tagClient(projectID)}, Photos: photoGen, Limit: usecase.NewLimiter(10, time.Minute)}
 	imageCtrl := &controller.ImageController{Usecase: &usecase.ImageUsecase{Store: images, Avatars: images, Limit: usecase.NewLimiter(10, time.Minute)}, Auth: authz}
 	itemCtrl := &controller.ItemController{Usecase: items, Auth: authz}
 	meCtrl := &controller.MeController{Usecase: members, Auth: authz}
@@ -95,7 +97,11 @@ func main() {
 		Usecase: &usecase.LikeUsecase{Store: &dao.LikeDao{DB: db}, Items: itemDao, Limit: usecase.NewLimiter(usecase.LikePerMinute, time.Minute)},
 		Auth:    authz,
 	}
-	adminCtrl := &controller.AdminController{Usecase: &usecase.AdminUsecase{Store: itemDao, Items: itemDao}, Auth: authz}
+	adminCtrl := &controller.AdminController{
+		Usecase: &usecase.AdminUsecase{Store: itemDao, Items: itemDao},
+		Photos:  &usecase.ItemPhotoUsecase{Store: itemDao, Images: images, Gen: photoGen},
+		Auth:    authz,
+	}
 
 	// 音声検索（1人1分10回まで）と商品への質問（自前の RAG、1人1分5回まで）。質問は説明文と同じ軽いモデル、音声検索は文字起こしの精度を優先して最上位モデル（VOICE_MODEL、既定は模型づくりと同じ）を使う
 	voiceCtrl := &controller.VoiceController{
@@ -188,7 +194,7 @@ func main() {
 	mux := http.NewServeMux()
 	itemCtrl.Register(mux)     // GET/POST /items, GET /items/{id}
 	likeCtrl.Register(mux)     // PUT/DELETE /items/{id}/like, GET /me/likes
-	adminCtrl.Register(mux)    // GET /admin/items, PUT /admin/items/{id}/moderation
+	adminCtrl.Register(mux)    // GET /admin/items, PUT /admin/items/{id}/moderation, POST /admin/items/generate-photos
 	voiceCtrl.Register(mux)    // POST /search/voice
 	askCtrl.Register(mux)      // POST /items/{id}/ask
 	meCtrl.Register(mux)       // GET/POST /me
@@ -268,6 +274,19 @@ func tagClient(projectID string) *gemini.Client {
 		Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
 		JSONSchema: usecase.ItemTagSchema,
 	}
+}
+
+// photoClient は商品の写真を描く Gemini Client。GEMINI_IMAGE_MODEL があればそのモデルだけ、
+// 無ければ gemini.DefaultImageModels を上から試す（最初に成功したモデルを覚える）。
+func photoClient(projectID string) *gemini.Client {
+	c := &gemini.Client{
+		Project:  envOr("GOOGLE_CLOUD_PROJECT", projectID),
+		Location: envOr("GOOGLE_CLOUD_LOCATION", "global"),
+	}
+	if m := os.Getenv("GEMINI_IMAGE_MODEL"); m != "" {
+		c.ImageModels = []string{m}
+	}
+	return c
 }
 
 func envOr(key, def string) string {
