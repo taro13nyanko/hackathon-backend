@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -313,5 +314,34 @@ func TestCreateSucceedsWhenPhotoFails(t *testing.T) {
 		if time.Since(start) > 2*time.Second {
 			t.Errorf("%s: 時間切れで打ち切る", name)
 		}
+	}
+}
+
+// 写真の無い商品すべてに描く。失敗した物は二度試さず、最後まで進む（失敗が先頭に居座って止まらない）。
+func TestFillAll(t *testing.T) {
+	store := &fakePhotoStore{}
+	for i := 0; i < 25; i++ {
+		store.items = append(store.items, photoItem(fmt.Sprintf("it%02d", i), true))
+	}
+	store.items = append(store.items, photoItem("noseller", false))
+	gen := &fakePhotoGen{data: pngOf(t, 64, 64)}
+	uc := &ItemPhotoUsecase{Store: store, Images: &syncImages{}, Gen: gen}
+	sum := uc.FillAll(context.Background())
+	if sum.Generated != 25 || sum.Skipped != 1 || sum.Stopped != "" {
+		t.Fatalf("全部描く: %+v", sum)
+	}
+}
+
+// 最初の束が1件も描けなければ、モデルが使えないとみてやめる（呼び続けない）。
+func TestFillAllStopsWhenModelUnavailable(t *testing.T) {
+	store := &fakePhotoStore{}
+	for i := 0; i < 30; i++ {
+		store.items = append(store.items, photoItem(fmt.Sprintf("it%02d", i), true))
+	}
+	gen := &fakePhotoGen{err: errors.New("404 not found")}
+	uc := &ItemPhotoUsecase{Store: store, Images: &syncImages{}, Gen: gen}
+	sum := uc.FillAll(context.Background())
+	if sum.Stopped != "model_unavailable" || gen.calls.Load() != int32(ItemPhotoBatchDefault) {
+		t.Fatalf("10件でやめる: %+v calls=%d", sum, gen.calls.Load())
 	}
 }

@@ -19,7 +19,8 @@ import (
 // 返ってきた最初の画像（inlineData）を返す。文章を作る generate() とは返り値の大きさが違う（画像は数MB）ので別に読む。
 
 // DefaultImageModels は画像を作るモデルの候補（上から順に試す）。ImageModels が空のときに使う。
-var DefaultImageModels = []string{"gemini-3-pro-image-preview", "gemini-2.5-flash-image"}
+// 速くて安い flash を先に試す（写真の無い既存の商品にまとめて描くので。2026-12-12）。
+var DefaultImageModels = []string{"gemini-2.5-flash-image", "gemini-3-pro-image-preview"}
 
 // imageResponseMax は画像の返事を読む上限（base64 なので画像の約1.33倍。1024px の PNG でも数MB）。
 const imageResponseMax = 24 << 20

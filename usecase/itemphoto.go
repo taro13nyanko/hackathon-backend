@@ -92,6 +92,11 @@ func (uc *ItemPhotoUsecase) GenerateMissing(ctx context.Context, limit int) ([]P
 	if err != nil {
 		return nil, err
 	}
+	return uc.generateItems(ctx, items), nil
+}
+
+// generateItems は items に1件ずつ写真を描いて付ける（同時に ItemPhotoParallel 件まで）。
+func (uc *ItemPhotoUsecase) generateItems(ctx context.Context, items []model.Item) []PhotoResult {
 	results := make([]PhotoResult, len(items))
 	sem := make(chan struct{}, ItemPhotoParallel)
 	var wg sync.WaitGroup
@@ -111,7 +116,71 @@ func (uc *ItemPhotoUsecase) GenerateMissing(ctx context.Context, limit int) ([]P
 		}(i, it)
 	}
 	wg.Wait()
-	return results, nil
+	return results
+}
+
+// ItemPhotoFillMax は FillAll が1回で試す件数の上限（何かおかしいときに描き続けないように）。
+const ItemPhotoFillMax = 400
+
+// FillSummary は FillAll の結果（ログ用）。
+type FillSummary struct {
+	Generated, Skipped, Failed int
+	Stopped                    string // 途中でやめた理由（最後まで済んだら空）
+	Reasons                    map[string]int
+}
+
+// FillAll は写真の無い商品すべてに AI の写真を描く（起動時に1回。2026-12-12 本人の指示「画像は全部 AI で生成して」）。
+// 一度試した商品は二度試さない（失敗した物が毎回先頭に来て進まなくなるのを防ぐ）。
+// 最初の ItemPhotoBatchDefault 件が1件も描けなかったら、モデルが使えないとみてやめる（無駄に呼び続けない）。
+func (uc *ItemPhotoUsecase) FillAll(ctx context.Context) FillSummary {
+	sum := FillSummary{Reasons: map[string]int{}}
+	tried := map[string]bool{}
+	first := true
+	for attempts := 0; attempts < ItemPhotoFillMax; {
+		if ctx.Err() != nil {
+			sum.Stopped = "time_limit"
+			return sum
+		}
+		cands, err := uc.Store.FindWithoutPhoto(100) // dao の上限（PhotoMissingMax）と同じ
+		if err != nil {
+			sum.Stopped = "find_failed"
+			log.Printf("fail: 写真の無い商品を探す, %v", err)
+			return sum
+		}
+		var batch []model.Item
+		for _, it := range cands {
+			if !tried[it.Id] && len(batch) < ItemPhotoBatchDefault {
+				tried[it.Id] = true
+				batch = append(batch, it)
+			}
+		}
+		if len(batch) == 0 {
+			return sum // 全部試した
+		}
+		attempts += len(batch)
+		gen := 0
+		for _, r := range uc.generateItems(ctx, batch) {
+			switch r.Status {
+			case PhotoGenerated:
+				sum.Generated++
+				gen++
+			case PhotoSkipped:
+				sum.Skipped++
+				sum.Reasons[r.Reason]++
+			default:
+				sum.Failed++
+				sum.Reasons[r.Reason]++
+			}
+		}
+		if first && gen == 0 && sum.Failed > 0 {
+			sum.Stopped = "model_unavailable"
+			return sum
+		}
+		first = false
+		log.Printf("AI の写真: これまでに %d 件描いた（失敗 %d・飛ばした %d）", sum.Generated, sum.Failed, sum.Skipped)
+	}
+	sum.Stopped = "max_attempts"
+	return sum
 }
 
 func (uc *ItemPhotoUsecase) generateOne(ctx context.Context, it model.Item, r PhotoResult) PhotoResult {
