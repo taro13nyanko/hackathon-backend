@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"log"
 	"net/http"
@@ -43,6 +44,9 @@ func main() {
 	moderator := &usecase.GeminiModerator{Gen: moderationClient(projectID)}
 	// 写真の無い出品には AI が写真を描く（出品と、管理者の generate-photos で同じ Client を使う。成功したモデルを覚えるため）
 	photoGen := photoClient(projectID)
+	itemPhotos := &usecase.ItemPhotoUsecase{Store: itemDao, Images: images, Gen: photoGen}
+	// 写真の無い既存の商品すべてに、起動時に AI が写真を描く（何台起動しても1台だけ。本人の指示 2026-12-12）
+	go fillItemPhotos(db, itemPhotos)
 	items := &usecase.ItemUsecase{Store: itemDao, Images: images, Figures: itemDao, Moderator: moderator, Tagger: &usecase.GeminiTagger{Gen: tagClient(projectID)}, Photos: photoGen, Limit: usecase.NewLimiter(10, time.Minute)}
 	imageCtrl := &controller.ImageController{Usecase: &usecase.ImageUsecase{Store: images, Avatars: images, Limit: usecase.NewLimiter(10, time.Minute)}, Auth: authz}
 	itemCtrl := &controller.ItemController{Usecase: items, Auth: authz}
@@ -100,7 +104,7 @@ func main() {
 	}
 	adminCtrl := &controller.AdminController{
 		Usecase: &usecase.AdminUsecase{Store: itemDao, Items: itemDao},
-		Photos:  &usecase.ItemPhotoUsecase{Store: itemDao, Images: images, Gen: photoGen},
+		Photos:  itemPhotos,
 		Auth:    authz,
 	}
 
@@ -288,6 +292,33 @@ func tagClient(projectID string) *gemini.Client {
 		Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
 		JSONSchema: usecase.ItemTagSchema,
 	}
+}
+
+// fillItemPhotos は写真の無い商品すべてに AI の写真を描く（起動時に別の goroutine で1回）。
+// MySQL の名前つきロックで、同時に起動した他のサーバーとは重ならない。FILL_ITEM_PHOTOS=0 なら何もしない。
+func fillItemPhotos(db *sql.DB, uc *usecase.ItemPhotoUsecase) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Printf("fail: AI の写真をまとめて描く（panic）, %v", r)
+		}
+	}()
+	if os.Getenv("FILL_ITEM_PHOTOS") == "0" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Minute)
+	defer cancel()
+	ok, release, err := dao.TryLock(ctx, db, "fill_item_photos")
+	if err != nil {
+		log.Printf("fail: AI の写真のロック, %v", err)
+		return
+	}
+	if !ok {
+		log.Printf("AI の写真: 別のサーバーが描いているので、このサーバーは描かない")
+		return
+	}
+	defer release()
+	sum := uc.FillAll(ctx)
+	log.Printf("AI の写真: 描いた %d 件・失敗 %d 件・飛ばした %d 件・理由 %v・途中でやめた理由 %q", sum.Generated, sum.Failed, sum.Skipped, sum.Reasons, sum.Stopped)
 }
 
 // photoClient は商品の写真を描く Gemini Client。GEMINI_IMAGE_MODEL があればそのモデルだけ、
