@@ -48,6 +48,8 @@ func writeErr(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "own_post")
 	case errors.Is(err, model.ErrNotWant):
 		writeError(w, http.StatusConflict, "not_want")
+	case errors.Is(err, model.ErrOverBudget):
+		writeError(w, http.StatusUnprocessableEntity, "over_budget")
 	case errors.Is(err, model.ErrAgentNotAllowed):
 		writeError(w, http.StatusForbidden, "agent_not_allowed")
 	case errors.Is(err, model.ErrAlreadyRated):

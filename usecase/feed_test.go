@@ -268,8 +268,17 @@ func TestFeedAttachesPitches(t *testing.T) {
 		t.Fatal(posts, err)
 	}
 	p := posts[0]
-	if p.PitchCount != 4 || len(p.Pitches) != FeedPitchesInList || p.Pitches[0].Body != "2" || p.Pitches[2].Body != "4" {
-		t.Fatalf("一覧は新しい3件（古い順）: count=%d %+v", p.PitchCount, p.Pitches)
+	// 営業はメッセージで届くので、ほかの人の営業は見えない（me には自分の1件だけ）
+	if p.PitchCount != 4 || len(p.Pitches) != 1 || p.Pitches[0].Body != "1" {
+		t.Fatalf("ほかの人の営業は見せない: count=%d %+v", p.PitchCount, p.Pitches)
+	}
+	// 投稿した本人には全部（一覧は新しい3件、古い順）
+	mine, _ := uc.Feed(&feedU2, model.FeedQuery{})
+	if q := mine[0]; len(q.Pitches) != FeedPitchesInList || q.Pitches[0].Body != "2" || q.Pitches[2].Body != "4" {
+		t.Fatalf("投稿した本人には新しい3件（古い順）: %+v", q.Pitches)
+	}
+	if posts, _ := uc.Feed(nil, model.FeedQuery{}); len(posts[0].Pitches) != 0 {
+		t.Fatal("未ログインには営業を見せない")
 	}
 	if !p.PitchedByMe {
 		t.Fatal("一覧に出ない古い営業でも、自分の営業があれば pitched_by_me")
@@ -278,8 +287,8 @@ func TestFeedAttachesPitches(t *testing.T) {
 		t.Fatal("未ログインは false")
 	}
 	full, err := uc.Post(&feedU3, want.Id)
-	if err != nil || len(full.Pitches) != 4 || !full.PitchedByMe {
-		t.Fatalf("詳細は全部: %+v %v", full, err)
+	if err != nil || len(full.Pitches) != 3 || !full.PitchedByMe {
+		t.Fatalf("詳細は自分の営業だけ全部: %+v %v", full, err)
 	}
 	if _, err := uc.Feed(nil, model.FeedQuery{Kind: "x"}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatal(err)

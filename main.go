@@ -85,8 +85,9 @@ func main() {
 		Items: items,
 		Auth:  authz,
 	}
+	dmDao := &dao.DMDao{DB: db}
 	dmCtrl := &controller.DMController{
-		Usecase: &usecase.DMUsecase{Store: &dao.DMDao{DB: db}, Items: &dao.ItemDao{DB: db}, Limit: usecase.NewLimiter(30, time.Minute)},
+		Usecase: &usecase.DMUsecase{Store: dmDao, Items: &dao.ItemDao{DB: db}, Limit: usecase.NewLimiter(30, time.Minute)},
 		Auth:    authz,
 	}
 
@@ -164,6 +165,13 @@ func main() {
 				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
 				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
 				JSONSchema: usecase.ComposeSchema,
+			},
+			DMs: dmDao,
+			PickGen: &gemini.Client{
+				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
+				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
+				Model:      envOr("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+				JSONSchema: usecase.PitchPickSchema,
 			},
 		},
 		// 返信の下書き：送るときは DM の送信（dmCtrl と同じ DMUsecase）を通す。「別案を生成」は説明文と同じ軽いモデル
