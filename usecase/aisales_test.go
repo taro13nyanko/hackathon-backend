@@ -290,6 +290,9 @@ func TestAIMatchAfterAgentPost(t *testing.T) {
 func TestAIPitchRun(t *testing.T) {
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 	uc, store, q, gen := newAIUC(&now)
+	offMe := defaultSettings()
+	offMe.AIAutoPitch = false // 既定はオン（AIAutoPitchDefault）。オフにした人は ErrAIOff
+	linkOf(uc).settings["me"] = offMe
 	if _, err := uc.AIPitchRun(context.Background(), feedMe); !errors.Is(err, model.ErrAIOff) {
 		t.Fatal("ai_auto_pitch が false なら ErrAIOff", err)
 	}

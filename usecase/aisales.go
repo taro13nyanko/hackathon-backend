@@ -30,7 +30,7 @@ import (
 // 営業は出品者の1日の上限（Muse と同じ feed_pitch の回数、min(30, daily_pitch_max)）を使い、出品者の行動ログに actor=ai で残す。
 
 // AIAutoPitchDefault は AI 自動営業の既定値（agent_settings の行が無い人）。ここ1か所で決める。
-const AIAutoPitchDefault = false
+const AIAutoPitchDefault = true
 
 // 件数・長さ。
 const (

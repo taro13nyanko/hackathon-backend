@@ -51,7 +51,9 @@ func TestAISalesAPI(t *testing.T) {
 	members := &usecase.MemberUsecase{Store: &memMemberStore{members: []model.Member{
 		{Id: "m1", FirebaseUID: "u1", DisplayName: "太田"}, {Id: "m2", FirebaseUID: "u2", DisplayName: "佐藤"},
 	}}}
-	link := stubLink{settings: map[string]model.AgentSettings{}}
+	off := model.DefaultAgentSettings()
+	off.AIAutoPitch = false // m1 は AI 自動営業をオフにした人。m2 は設定の行が無い人（既定＝オン）
+	link := stubLink{settings: map[string]model.AgentSettings{"m1": off}}
 	c := &FeedController{
 		Usecase: &usecase.FeedUsecase{
 			Store: stubFeedPosts{}, Tokens: &stubTokens{}, Items: &memItemStoreForFeed{}, Link: link,
@@ -79,6 +81,7 @@ func TestAISalesAPI(t *testing.T) {
 		{"POST", "/feed/compose", `{"text":"モニター 1万 駒場"}`, "tok-u1", 502, "ai_unavailable"},
 		{"GET", "/members/m1/profile", "", "", 200, `"ai_pitch_today":2`},
 		{"GET", "/me/agent-settings", "", "tok-u1", 200, `"ai_auto_pitch":false`},
+		{"GET", "/me/agent-settings", "", "tok-u2", 200, `"ai_auto_pitch":true`}, // 行が無い人は既定でオン
 		{"PUT", "/me/agent-settings", `{"allow_post":true,"allow_pitch":true,"allow_draft":true,"daily_pitch_max":5,"places":"","price_margin_pct":10,"min_condition":"any"}`, "tok-u1", 400, "invalid_input"},
 		{"PUT", "/me/agent-settings", `{"allow_post":true,"allow_pitch":true,"allow_draft":true,"daily_pitch_max":5,"places":"","price_margin_pct":10,"min_condition":"any","ai_auto_pitch":true}`, "tok-u1", 200, `"ai_auto_pitch":true`},
 	}
