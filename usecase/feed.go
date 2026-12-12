@@ -104,6 +104,8 @@ type FeedUsecase struct {
 	Now    func() time.Time // テストで時刻を固定するため
 	// TextMod は投稿・営業の文の確認（textmod.go）。明らかに不適切な文は保存しない。nil なら確認しない
 	TextMod TextModerator
+	// Creator は Muse からの出品（agentitem.go。本物は ItemUsecase）。nil なら出品できない
+	Creator ItemCreator
 
 	// LinkMatch の追加（linkmatch.go）。Link が nil なら閲覧数・いいねは 0、権限スイッチは既定値（テスト用）
 	Link      LinkStore

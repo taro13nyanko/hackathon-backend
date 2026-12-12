@@ -170,6 +170,7 @@ func main() {
 			Social:    usecase.NewLimiter(usecase.SocialPerMinute, time.Minute),
 			// AI 営業担当：説明文と同じ軽いモデルで、出力の形（JSON Schema）を決めて呼ぶ
 			// 投稿・営業の文の確認：明らかに不適切な文は保存しない（textmod.go）
+			Creator: items, // Muse からの出品（POST /agent/items）
 			TextMod: &usecase.GeminiTextModerator{Gen: &gemini.Client{
 				Project:    envOr("GOOGLE_CLOUD_PROJECT", projectID),
 				Location:   envOr("GOOGLE_CLOUD_LOCATION", "global"),
