@@ -50,7 +50,7 @@ func TestCleanupSectest(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	db.Exec("SET FOREIGN_KEY_CHECKS = 0")
-	for _, tbl := range []string{"ai_calls", "conversation_reads", "likes", "garden_spots", "messages", "conversations", "purchases", "item", "images", "users", "user"} {
+	for _, tbl := range []string{"feed_pitches", "feed_posts", "agent_tokens", "ai_calls", "conversation_reads", "likes", "garden_spots", "messages", "conversations", "purchases", "item", "images", "users", "user"} {
 		if _, err := db.Exec("DROP TABLE IF EXISTS " + tbl); err != nil {
 			t.Fatal(err)
 		}
@@ -98,6 +98,15 @@ func TestCleanupSectest(t *testing.T) {
 		`INSERT INTO likes VALUES ('` + test1 + `','ITR00000000000000000000001',NOW()),('` + real + `','ITT00000000000000000000001',NOW())`,
 		`INSERT INTO garden_spots VALUES ('` + real + `','ITT00000000000000000000001',0,0,NOW())`,
 		`INSERT INTO ai_calls (user_id, kind, created_at) VALUES ('` + test1 + `','figure',NOW()),('` + real + `','figure',NOW())`,
+		// 営業フィード：本物の人の欲しいもの（残る）にテスト用の人が営業／テスト用の人の欲しいものに本物の人が営業（投稿ごと消える）
+		`INSERT INTO feed_posts (id, author_id, kind, body, item_id, via, created_at) VALUES
+		  ('FPR0000000000000000000001','` + real + `','want','本がほしい',NULL,'human',NOW()),
+		  ('FPT0000000000000000000001','` + test1 + `','want','x',NULL,'muse',NOW()),
+		  ('FPX0000000000000000000001','` + real + `','offer','sectest の商品',` + "'ITX00000000000000000000001'" + `,'human',NOW())`,
+		`INSERT INTO feed_pitches (id, post_id, author_id, item_id, body, via, created_at) VALUES
+		  ('PTT0000000000000000000001','FPR0000000000000000000001','` + test1 + `','ITT00000000000000000000001','x','muse',NOW()),
+		  ('PTR0000000000000000000001','FPT0000000000000000000001','` + real + `','ITR00000000000000000000001','x','human',NOW())`,
+		`INSERT INTO agent_tokens (user_id, token_hash, created_at) VALUES ('` + test1 + `','` + strings.Repeat("a", 64) + `',NOW()),('` + real + `','` + strings.Repeat("b", 64) + `',NOW())`,
 	}
 	for _, q := range seed {
 		if _, err := db.Exec(q); err != nil {
@@ -127,6 +136,9 @@ func TestCleanupSectest(t *testing.T) {
 		"SELECT COUNT(*) FROM likes":              0,
 		"SELECT COUNT(*) FROM garden_spots":       0,
 		"SELECT COUNT(*) FROM ai_calls":           1,
+		"SELECT COUNT(*) FROM feed_posts":         1,
+		"SELECT COUNT(*) FROM feed_pitches":       0,
+		"SELECT COUNT(*) FROM agent_tokens":       1,
 		"SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name LIKE '!_cleanup%' ESCAPE '!'": 0,
 	}
 	for q, want := range checks {

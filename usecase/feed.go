@@ -325,6 +325,17 @@ func (uc *FeedUsecase) CreatePitch(me model.Member, postId string, req model.Pit
 	if err != nil {
 		return model.Pitch{}, err
 	}
+	// 同じ商品でもう営業していれば、回数を減らさずに 409（ループするエージェントが 429 に化けないように）。
+	// 同時に来た分は DB の UNIQUE が止める
+	existing, err := uc.Store.ListPitches([]string{postId})
+	if err != nil {
+		return model.Pitch{}, err
+	}
+	for _, pt := range existing[postId] {
+		if pt.Item.Id == card.Id {
+			return model.Pitch{}, model.ErrPitchExists
+		}
+	}
 	if err := uc.take(me, via, AgentPitchKind, AgentPitchWindows); err != nil {
 		return model.Pitch{}, err
 	}

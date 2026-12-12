@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"log"
@@ -36,6 +37,9 @@ import (
 type FeedController struct {
 	Usecase *usecase.FeedUsecase
 	Auth    *Auth
+	// AccountCheck は、トークンの持ち主の Firebase アカウントが削除・無効化されていないかを確かめる（nil なら確かめない。テスト用）。
+	// 画面の ID トークンと同じ確認（auth.RevocationChecker）を通し、アカウントを止めたらエージェントも止まるようにする
+	AccountCheck func(ctx context.Context, firebaseUID string) error
 }
 
 func (c *FeedController) Register(mux *http.ServeMux) {
@@ -73,6 +77,12 @@ func (c *FeedController) requireAgent(h func(w http.ResponseWriter, r *http.Requ
 			log.Printf("fail: agent token, %v", err)
 			writeError(w, http.StatusInternalServerError, "internal")
 			return
+		}
+		if c.AccountCheck != nil {
+			if err := c.AccountCheck(r.Context(), me.FirebaseUID); err != nil {
+				writeError(w, http.StatusUnauthorized, "unauthorized")
+				return
+			}
 		}
 		h(w, r, me)
 	}

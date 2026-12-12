@@ -231,6 +231,18 @@ func TestAgentQuota(t *testing.T) {
 	if len(q.calls["me/"+AgentPitchKind]) != before {
 		t.Fatal("失敗した営業を数えた")
 	}
+	// 同じ商品での2回目の営業は 409 で、回数は減らさない
+	want, _ := uc.CreatePost(feedU2, model.FeedPostReq{Kind: model.FeedWant, Body: "ライト"}, model.ViaHuman)
+	if _, err := uc.CreatePitch(feedMe, want.Id, model.PitchReq{ItemId: "lamp", Body: "x"}, model.ViaMuse); err != nil {
+		t.Fatal(err)
+	}
+	n := len(q.calls["me/"+AgentPitchKind])
+	if _, err := uc.CreatePitch(feedMe, want.Id, model.PitchReq{ItemId: "lamp", Body: "x"}, model.ViaMuse); !errors.Is(err, model.ErrPitchExists) {
+		t.Fatal(err)
+	}
+	if len(q.calls["me/"+AgentPitchKind]) != n {
+		t.Fatal("重複の営業で回数を減らした")
+	}
 	q.err = errors.New("db down")
 	if _, err := uc.CreatePost(feedMe, model.FeedPostReq{Kind: model.FeedWant, Body: "x"}, model.ViaMuse); err == nil {
 		t.Fatal("DB の失敗は通さない")

@@ -142,6 +142,11 @@ func main() {
 		},
 		Auth: authz,
 	}
+	if rc, ok := verifier.Revocation.(*auth.RevocationChecker); ok {
+		// エージェントのトークンには発行時刻の失効（validSince）は当てはめない（Google ログインでは validSince が作成時に入ることがあるため）。
+		// 削除・無効化だけを確かめる
+		feedCtrl.AccountCheck = func(ctx context.Context, uid string) error { return rc.Check(ctx, uid, time.Now().Unix()) }
+	}
 
 	mux := http.NewServeMux()
 	itemCtrl.Register(mux)     // GET/POST /items, GET /items/{id}

@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -118,3 +120,43 @@ func (memItemStoreForFeed) FindById(string, string) (model.Item, error) {
 }
 func (memItemStoreForFeed) FindBySeller(string) ([]model.Item, error) { return nil, nil }
 func (memItemStoreForFeed) Insert(model.Item) error                   { return nil }
+
+// Firebase 側でアカウントを止めたら、エージェントのトークンも 401。
+func TestAgentAccountCheck(t *testing.T) {
+	token := usecase.AgentTokenPrefix + strings.Repeat("z", 43)
+	members := &usecase.MemberUsecase{Store: &memMemberStore{}}
+	blocked := false
+	c := &FeedController{
+		Usecase: &usecase.FeedUsecase{
+			Store:  stubFeed{},
+			Tokens: &stubTokens{hash: usecase.HashAgentToken(token), who: model.Member{Id: "m1", FirebaseUID: "fb1"}},
+			Items:  &memItemStoreForFeed{},
+		},
+		Auth: &Auth{Verifier: fakeVerifier{}, Members: members},
+		AccountCheck: func(_ context.Context, uid string) error {
+			if uid != "fb1" {
+				t.Errorf("uid %q", uid)
+			}
+			if blocked {
+				return errors.New("disabled")
+			}
+			return nil
+		},
+	}
+	mux := http.NewServeMux()
+	c.Register(mux)
+	call := func() int {
+		req := httptest.NewRequest(http.MethodGet, "/agent/context", nil)
+		req.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		return w.Code
+	}
+	if got := call(); got != http.StatusOK {
+		t.Fatalf("使えるアカウント → %d", got)
+	}
+	blocked = true
+	if got := call(); got != http.StatusUnauthorized {
+		t.Fatalf("止めたアカウント → %d", got)
+	}
+}

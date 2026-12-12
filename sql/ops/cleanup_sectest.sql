@@ -53,7 +53,10 @@ SELECT
   (SELECT COUNT(*) FROM _cleanup_images) AS images,
   (SELECT COUNT(*) FROM messages  WHERE conversation_id IN (SELECT id FROM _cleanup_convs)) AS messages,
   (SELECT COUNT(*) FROM purchases WHERE item_id IN (SELECT id FROM _cleanup_items))   AS purchases_of_items,
-  (SELECT COUNT(*) FROM purchases WHERE buyer_id IN (SELECT id FROM _cleanup_users))  AS purchases_by_users;
+  (SELECT COUNT(*) FROM purchases WHERE buyer_id IN (SELECT id FROM _cleanup_users))  AS purchases_by_users,
+  (SELECT COUNT(*) FROM feed_posts WHERE author_id IN (SELECT id FROM _cleanup_users) OR item_id IN (SELECT id FROM _cleanup_items)) AS feed_posts,
+  (SELECT COUNT(*) FROM feed_pitches WHERE author_id IN (SELECT id FROM _cleanup_users) OR item_id IN (SELECT id FROM _cleanup_items)) AS feed_pitches,
+  (SELECT COUNT(*) FROM agent_tokens WHERE user_id IN (SELECT id FROM _cleanup_users)) AS agent_tokens;
 -- テスト用の人が「本物の商品」を買っていた場合、その商品は 3. で販売中に戻る（下の一覧）。
 -- has_figure=1 の商品は模型が保存されている。テスト用の人が保存した模型なら、3. の後に Studio で
 --   UPDATE item SET figure_json = NULL, figure_caption = '' WHERE id = '…';
@@ -62,7 +65,7 @@ SELECT i.id, i.title, (i.figure_json IS NOT NULL) AS has_figure FROM purchases p
 WHERE p.buyer_id IN (SELECT id FROM _cleanup_users) AND i.id NOT IN (SELECT id FROM _cleanup_items);
 
 -- ========== 3. 消す ==========
--- 外部キーの順（読んだ印 → メッセージ → やりとり → いいね・箱庭・購入 → 商品 → 画像 → 呼び出し記録 → 人）
+-- 外部キーの順（読んだ印 → メッセージ → やりとり → いいね・箱庭・購入 → 営業フィード → 商品 → 画像 → 呼び出し記録 → 人）
 -- 途中で止まったら何も消えていない状態に戻るよう、1つのトランザクションで流す（エラーが出たら ROLLBACK; を流す）
 START TRANSACTION;
 DELETE FROM conversation_reads WHERE conversation_id IN (SELECT id FROM _cleanup_convs);
@@ -83,6 +86,13 @@ DELETE FROM purchases WHERE buyer_id IN (SELECT id FROM _cleanup_users);
 -- テスト用の人が本物の商品に保存した模型は外す（画像を消すため）
 UPDATE item SET figure_image_id = NULL, figure_caption = '', figure_json = NULL
 WHERE figure_image_id IN (SELECT id FROM _cleanup_images) AND id NOT IN (SELECT id FROM _cleanup_items);
+-- 営業フィード（sql/011_feed.sql）：テスト用の人の営業・投稿・Muse 用トークンと、テスト用の商品を使った営業・投稿。
+-- 消す投稿に付いた営業（本物の人の営業でも）を先に消す
+DELETE FROM feed_pitches WHERE author_id IN (SELECT id FROM _cleanup_users)
+  OR item_id IN (SELECT id FROM _cleanup_items)
+  OR post_id IN (SELECT id FROM feed_posts WHERE author_id IN (SELECT id FROM _cleanup_users) OR item_id IN (SELECT id FROM _cleanup_items));
+DELETE FROM feed_posts WHERE author_id IN (SELECT id FROM _cleanup_users) OR item_id IN (SELECT id FROM _cleanup_items);
+DELETE FROM agent_tokens WHERE user_id IN (SELECT id FROM _cleanup_users);
 DELETE FROM item WHERE id IN (SELECT id FROM _cleanup_items);
 DELETE FROM images WHERE id IN (SELECT id FROM _cleanup_images);
 DELETE FROM ai_calls WHERE user_id IN (SELECT id FROM _cleanup_users);
