@@ -31,12 +31,15 @@ type ItemStore interface {
 
 type ItemUsecase struct {
 	Store     ItemStore
-	Images    ImageStore       // 写真が本人のものか確かめるため（確認では写真を Gemini に見せる）
-	Figures   ItemFigureStore  // 模型の保存（PUT /items/{id}/figure）。nil なら保存できない
-	Moderator Moderator        // 出品の確認（禁止物の検知）。nil なら確認しない（ok）
-	Tagger    ItemTagger       // 出品のタグを AI が選ぶ（itemtags.go）。nil ならタグなし
-	Limit     *Limiter         // 出品の回数制限（nil なら無し）
-	Now       func() time.Time // テストで時刻を固定するため。nil なら time.Now
+	Images    ImageStore      // 写真が本人のものか確かめるため（確認では写真を Gemini に見せる）
+	Figures   ItemFigureStore // 模型の保存（PUT /items/{id}/figure）。nil なら保存できない
+	Moderator Moderator       // 出品の確認（禁止物の検知）。nil なら確認しない（ok）
+	Tagger    ItemTagger      // 出品のタグを AI が選ぶ（itemtags.go）。nil ならタグなし
+	Photos    PhotoGenerator  // 写真が無い出品に AI が写真を描く（itemphoto.go）。nil なら描かない
+	// PhotoTimeout は写真を描くのを待つ長さ（テスト用。0 なら ItemPhotoCreateTimeout）
+	PhotoTimeout time.Duration
+	Limit        *Limiter         // 出品の回数制限（nil なら無し）
+	Now          func() time.Time // テストで時刻を固定するため。nil なら time.Now
 }
 
 func (uc *ItemUsecase) now() time.Time {
@@ -170,17 +173,30 @@ func (uc *ItemUsecase) Create(ctx context.Context, seller model.Member, req mode
 	// タグ選び（Gemini）は確認と並行して走らせ、待ち時間を増やさない（失敗してもタグなしで出品は通す）
 	tagsCh := make(chan []string, 1)
 	go func() { tagsCh <- uc.tagItem(ctx, title, desc) }()
+	// 写真が無ければ、AI に写真を描かせる（これも並行。失敗・時間切れなら写真なしで出品は通す）。
+	// 出品者が写真を付けたときは描かない
+	photoCh := make(chan string, 1)
+	if req.PhotoImageId == "" {
+		go func() { photoCh <- uc.photoItem(ctx, seller.Id, title, desc) }()
+	} else {
+		photoCh <- ""
+	}
 	status, reason, err := uc.moderate(ctx, title, desc, req.PhotoImageId)
 	tags := <-tagsCh
 	if err != nil {
 		return model.ItemCreateRes{}, err
 	}
+	photoId, photoAI := req.PhotoImageId, false
+	if aiPhoto := <-photoCh; photoId == "" && aiPhoto != "" {
+		photoId, photoAI = aiPhoto, true
+	}
 	// ID・作成日時・出品中の状態は model のコンストラクタが決める
-	it := model.NewItem(title, desc, req.Price, model.Seller{Id: seller.Id, DisplayName: seller.DisplayName}, req.PhotoImageId, uc.now())
+	it := model.NewItem(title, desc, req.Price, model.Seller{Id: seller.Id, DisplayName: seller.DisplayName}, photoId, uc.now())
 	it.ModerationStatus, it.ModerationReason = status, reason
 	it.Tags = tags
+	it.PhotoAI = photoAI
 	if err := uc.Store.Insert(it); err != nil {
 		return model.ItemCreateRes{}, err
 	}
-	return model.ItemCreateRes{Id: it.Id, ModerationStatus: it.ModerationStatus, ModerationReason: it.ModerationReason, Tags: it.Tags}, nil
+	return model.ItemCreateRes{Id: it.Id, ModerationStatus: it.ModerationStatus, ModerationReason: it.ModerationReason, Tags: it.Tags, PhotoImageId: it.PhotoImageId, PhotoAI: it.PhotoAI}, nil
 }

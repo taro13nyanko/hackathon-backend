@@ -40,6 +40,10 @@ type Client struct {
 	// noMediaRes は mediaResolution を付けて 400 が返ったあと true になる。以後はこの Client では付けない
 	noMediaRes atomic.Bool
 
+	// 画像を作るとき（GenerateImage）だけ使う。空なら DefaultImageModels を上から試す
+	ImageModels []string
+	imageModel  atomic.Int32 // 最後に成功した ImageModels の番号（次はここから試す）
+
 	HTTP     *http.Client
 	Endpoint string                                    // テスト用。空なら Vertex AI
 	Token    func(ctx context.Context) (string, error) // テスト用。nil ならメタデータサーバー
@@ -169,12 +173,17 @@ func (c *Client) url() string {
 	if c.Endpoint != "" {
 		return c.Endpoint
 	}
+	return c.modelURL(c.Model)
+}
+
+// modelURL は Vertex AI で model を呼ぶ URL。
+func (c *Client) modelURL(model string) string {
 	host := "aiplatform.googleapis.com"
 	if c.Location != "global" {
 		host = c.Location + "-aiplatform.googleapis.com"
 	}
 	return fmt.Sprintf("https://%s/v1/projects/%s/locations/%s/publishers/google/models/%s:generateContent",
-		host, c.Project, c.Location, c.Model)
+		host, c.Project, c.Location, model)
 }
 
 func (c *Client) httpClient() *http.Client {
