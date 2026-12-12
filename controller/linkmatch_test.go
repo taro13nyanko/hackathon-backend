@@ -92,6 +92,9 @@ func TestLinkMatchAuth(t *testing.T) {
 		{"GET", "/me/agent-log", "", "tok-u1", 200, "[]"},
 		{"GET", "/me/connections", "", "tok-u1", 200, `"connected":[],"incoming":[],"outgoing":[]`},
 		{"GET", "/me/matches", "", "tok-u1", 200, "[]"},
+		{"GET", "/me/pitches", "", "", 401, ""},
+		{"GET", "/me/pitches", "", token, 401, ""}, // エージェントのトークンでは読めない
+		{"GET", "/me/pitches", "", "tok-u1", 200, `{"pitches":[]}`},
 		{"POST", "/members/m1/connect", "", "tok-u1", 400, "invalid_input"}, // 自分
 		{"POST", "/items/x/rating", `{"stars":5}`, "", 401, ""},
 		{"POST", "/items/x/rating", `{"stars":5}`, token, 401, ""},

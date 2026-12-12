@@ -163,7 +163,7 @@ func main() {
 	linkDao := &dao.LinkDao{DB: db}
 	feedCtrl := &controller.FeedController{
 		Usecase: &usecase.FeedUsecase{
-			Store: feedDao, Tokens: feedDao, Items: itemDao, Quota: &dao.AICallDao{DB: db},
+			Store: feedDao, Sent: feedDao, Tokens: feedDao, Items: itemDao, Quota: &dao.AICallDao{DB: db},
 			Limit:     usecase.NewLimiter(usecase.FeedHumanPerMinute, time.Minute),
 			Link:      linkDao,
 			LikeLimit: usecase.NewLimiter(usecase.PostLikePerMinute, time.Minute),

@@ -158,6 +158,35 @@ func TestFeedDao(t *testing.T) {
 		t.Fatal("空")
 	}
 
+	// 自分が送った営業：非公開の商品の営業も出す・新しい順・相手と欲しいもの・やりとりがあればその ID
+	if _, err := db.Exec("INSERT INTO conversations VALUES ('C1000000000000000000000001', 'I1000000000000000000000001', ?, ?)", u2.Id, at); err != nil {
+		t.Fatal(err)
+	}
+	sent, err := d.ListSentPitches(u1.Id, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 2 || sent[0].Pitch.Id != hiddenPitch.Id || sent[1].Pitch.Id != pitch.Id {
+		t.Fatalf("自分の営業（新しい順、非公開の商品も）: %+v", sent)
+	}
+	if s := sent[1]; s.To.Id != u2.Id || s.To.DisplayName != "佐藤" || s.Want != "ライトを探しています" || s.Budget != 2000 ||
+		s.Pitch.Item.Title != "ライト" || s.Pitch.Item.Price != 1500 || s.Pitch.Place != "本郷" || s.Pitch.Via != model.ViaMuse ||
+		s.ConversationId != "C1000000000000000000000001" || s.Pitch.Author.Id != u1.Id {
+		t.Fatalf("営業の中身: %+v", s)
+	}
+	if sent[0].ConversationId != "" {
+		t.Fatalf("やりとりが無ければ空: %+v", sent[0])
+	}
+	if one, _ := d.ListSentPitches(u1.Id, 1); len(one) != 1 {
+		t.Fatal("limit", one)
+	}
+	if none, err := d.ListSentPitches(u2.Id, 10); err != nil || none == nil || len(none) != 0 {
+		t.Fatal("営業していない人は []", none, err)
+	}
+	if _, err := db.Exec("DELETE FROM conversations WHERE id = 'C1000000000000000000000001'"); err != nil {
+		t.Fatal(err)
+	}
+
 	// AI 営業担当：1投稿1回の印・via=ai の営業の数
 	if ok, err := d.ClaimAIMatch(want.Id, at); err != nil || !ok {
 		t.Fatal("1回目は印が付く", ok, err)
